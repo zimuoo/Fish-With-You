@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.local-artifacts/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+__pycache__/
+*.pyc
+
+# Development renders and local authoring files
+/*.jpg
+/*.mp4
+/modeling/*.blend*
+/modeling/sounds/
+/modeling/danio.png
+/modeling/skirt.png

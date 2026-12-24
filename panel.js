@@ -1,0 +1,371 @@
+import {
+  Settings,
+  X,
+  Fish,
+  SlidersHorizontal,
+  Sprout,
+  Wheat,
+  AudioLines,
+  Volume2,
+  VolumeX,
+  Waves,
+  Fan,
+  createElement,
+} from "lucide";
+import { species, order, initialShrimp } from "./catalog.js";
+import "./panel.css";
+const key = "aquarium.stock.1";
+export function readStock() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(saved) ? { counts: saved } : saved;
+  } catch {
+    return null;
+  }
+}
+export function setupPanel(
+  sound,
+  feed,
+  nav,
+  school,
+  selectFish,
+  circulation,
+  co2,
+  inspectCo2,
+  redraw,
+  refresh,
+  algae,
+) {
+  const launch = document.createElement("button");
+  launch.className = "stock";
+  launch.setAttribute("aria-label", "鱼缸设置");
+  launch.append(createElement(Settings));
+  launch.setAttribute("aria-haspopup", "dialog");
+  document.body.append(launch);
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("aria-labelledby", "stockTitle");
+  const find = (selector) => dialog.querySelector(selector);
+  dialog.innerHTML = `<header><div><h2 id="stockTitle">鱼缸设置</h2><small></small></div><button aria-label="关闭面板" class="close"></button></header>
+  <div class="workspace"><aside aria-label="设置分类"></aside>
+  <div class="pages">
+  <div id="tank" class="page"><h3>观赏设置</h3><div class="controls"></div><h3>循环泵</h3><div class="pump" role="group" aria-label="循环泵流量"></div><div class="hint">流量会影响水面波纹、水草摆动和泵声。</div>
+  <div class="gas"><strong>CO₂ 细化器</strong><button class="gas-view">细化器特写</button><button role="switch" aria-label="二氧化碳供气" class="gas-valve"></button></div></div>
+  <div id="stock" class="page" hidden>
+  <input type="search" placeholder="搜索鱼、虾、螺" aria-label="搜索鱼、虾、螺"><div class="filters"><button aria-pressed="true">全部鱼种</button><button aria-pressed="false">缸内已有</button></div>
+  <section></section><p role="status">斑马鱼、天使鱼随机配色，点击鱼图看特写</p></div>
+  <div id="meal" class="page" hidden>
+  <h3>投喂鱼群</h3>
+  <div class="shoal" aria-hidden="true">${["Neon", "Danio", "Neon"].map((id) => `<img alt="" src="${import.meta.env.BASE_URL}fish/${id}.webp">`).join("")}</div>
+  <h4>每次投放</h4><div class="portions" role="group" aria-label="投喂量"></div>
+  <button class="serve">投放鱼粮</button>
+  <div class="hint" role="status">投喂后将回到鱼缸，自动继续播放。</div></div>
+  <div id="algae" class="page" hidden>
+    <div class="sound-head">
+      <h3>缸壁长藻</h3>
+      <button role="switch" aria-label="缸壁长藻" aria-describedby="algae-note" class="algae-switch"></button>
+    </div>
+    <div class="algae-card">
+      <div class="algae-level">缸壁藻量 <strong></strong></div>
+      <div class="algae-meter" role="meter" aria-label="缸壁藻量" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+      <div class="grazing">
+        <div class="grazers" aria-hidden="true">
+          <img alt="" src="${import.meta.env.BASE_URL}fish/Eater.webp">
+          <img alt="" src="${import.meta.env.BASE_URL}fish/WildShrimp.webp">
+        </div>
+        <div><b>金苔鼠和黑壳虾</b><div class="grazing-state hint"></div></div>
+      </div>
+    </div>
+    <div class="growth-period">
+      <label for="period">生长周期</label><strong></strong>
+      <input type="range" id="period" min="6" max="168" step="6" aria-describedby="algae-note">
+      <div class="period-scale"><span>6 小时</span><span>7 天</span></div>
+    </div>
+    <div class="hint" id="algae-note">周期按无鱼虾啃食时估算。离线时只长藻，暂停时停止计时。关闭长藻后，鱼虾仍会清理缸壁。</div>
+  </div>
+  <div id="sound" class="page" hidden>
+  <div class="sound-head"><h3>环境音</h3><button class="mute" aria-label="总静音"></button></div>
+  <div class="tracks"></div><div class="hint" role="status"></div></div>
+  </div></div>`;
+  find(".close").append(createElement(X));
+  const pages = [
+    ["tank", "环境", SlidersHorizontal],
+    ["stock", "生物", Fish],
+    ["meal", "喂食", Wheat],
+    ["algae", "藻类", Sprout],
+    ["sound", "声音", AudioLines],
+  ];
+  const menu = pages.map(([id, title, icon]) => {
+    const item = document.createElement("button");
+    item.setAttribute("aria-controls", id);
+    item.append(createElement(icon), title);
+    item.onclick = () => {
+      pages.forEach(([key], i) => {
+        find("#" + key).hidden = key !== id;
+        menu[i].setAttribute("aria-pressed", String(key === id));
+      });
+      if (id === "meal")
+        find("#meal .hint").textContent = "投喂后将回到鱼缸，自动继续播放。";
+    };
+    find("aside").append(item);
+    return item;
+  });
+  menu[0].onclick();
+  const growth = find(".algae-switch");
+  const period = find("#period");
+  period.value = algae.hours;
+  function showPeriod() {
+    const h = period.valueAsNumber,
+      days = Math.floor(h / 24);
+    const text = [days && days + " 天", h % 24 && (h % 24) + " 小时"]
+      .filter(Boolean)
+      .join(" ");
+    find(".growth-period strong").textContent = text;
+    period.setAttribute("aria-valuetext", text);
+    period.style.setProperty("--level", ((h - 6) / 162) * 100 + "%");
+  }
+  period.oninput = showPeriod;
+  period.onchange = () => algae.setHours(period.valueAsNumber);
+  showPeriod();
+  function showGrowth() {
+    growth.setAttribute("aria-checked", String(algae.enabled));
+    growth.textContent = algae.enabled ? "已开启" : "已关闭";
+  }
+  growth.onclick = () => {
+    algae.setEnabled(!algae.enabled);
+    showGrowth();
+    redraw();
+  };
+  showGrowth();
+  const amountText = find(".algae-level strong");
+  const meter = find(".algae-meter");
+  const grazing = find(".grazing-state");
+  algae.subscribe(({ coverage, cleaners, feeding }) => {
+    if (meter.getAttribute("aria-valuenow") !== String(coverage)) {
+      meter.setAttribute("aria-valuenow", String(coverage));
+      amountText.textContent = coverage + "%";
+      meter.style.setProperty("--coverage", coverage + "%");
+    }
+    const state = !cleaners
+      ? "可在「生物」中添加"
+      : feeding
+        ? `${feeding} / ${cleaners} 只正在啃食`
+        : coverage
+          ? `${cleaners} 只 · 暂未啃食`
+          : `${cleaners} 只 · 缸壁清澈`;
+    if (grazing.textContent !== state) grazing.textContent = state;
+  });
+  const mute = find(".mute");
+  const refreshMute = () => {
+    mute.replaceChildren(
+      createElement(sound.muted ? VolumeX : Volume2),
+      sound.muted ? "已静音" : "静音",
+    );
+    mute.setAttribute("aria-pressed", String(sound.muted));
+    find(".tracks").classList.toggle("silent", sound.muted);
+  };
+  mute.onclick = () => {
+    sound.setMuted(!sound.muted);
+    refreshMute();
+  };
+  refreshMute();
+  sound.onStatus((msg) => (find("#sound .hint").textContent = msg));
+  for (const [id, name, icon, tip] of [
+    ["water", "水声", Waves, "水面流动与细小气泡"],
+    ["pump", "循环泵", Fan, "跟随流量，停泵时静音"],
+    ["glass", "金苔鼠擦玻璃", Fish, "贴壁刮食时响起"],
+  ]) {
+    const track = document.createElement("label");
+    track.innerHTML = `<b>${name}</b><span></span><input type="range" aria-label="${name}音量" min="0" max="100" value="${sound.levels[id]}"><em>${tip}</em>`;
+    track.prepend(createElement(icon));
+    const range = track.querySelector("input");
+    function paint() {
+      track.querySelector("span").textContent = range.value + "%";
+      range.style.setProperty("--level", range.value + "%");
+      range.setAttribute("aria-valuetext", range.value + "%");
+    }
+    range.oninput = () => {
+      sound.set(id, range.valueAsNumber);
+      paint();
+    };
+    paint();
+    find(".tracks").append(track);
+  }
+  let amount = 12;
+  const choices = [6, 12, 18].map((count, i) => {
+    const b = document.createElement("button");
+    b.innerHTML = `${["少量", "适量", "加量"][i]}<span>${count} 粒</span>`;
+    b.setAttribute("aria-pressed", String(count === amount));
+    b.onclick = () => {
+      amount = count;
+      for (const btn of choices)
+        btn.setAttribute("aria-pressed", String(btn === b));
+    };
+    find(".portions").append(b);
+    return b;
+  });
+  find(".serve").prepend(createElement(Wheat));
+  find(".serve").onclick = () => {
+    if (feed(amount)) dialog.close();
+    else
+      find("#meal .hint").textContent = "鱼粮还在下沉，请稍后再投或减少分量。";
+  };
+  find(".controls").append(nav);
+  const valve = find(".gas-valve");
+  function showGas() {
+    valve.setAttribute("aria-checked", String(co2.enabled));
+    valve.textContent = co2.enabled ? "供气中" : "已关闭";
+  }
+  showGas();
+  valve.onclick = () => {
+    co2.set(!co2.enabled);
+    showGas();
+    redraw();
+  };
+  find(".gas-view").onclick = () => {
+    dialog.close();
+    inspectCo2();
+  };
+  const pumpRow = find(".pump");
+  const speeds = ["关", "柔和", "标准", "强劲"].map((name, i) => {
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.setAttribute("aria-pressed", String(circulation.setting === i));
+    button.onclick = () => {
+      circulation.set(i);
+      speeds.forEach((b) =>
+        b.setAttribute("aria-pressed", String(b === button)),
+      );
+      redraw();
+    };
+    pumpRow.append(button);
+    return button;
+  });
+
+  document.body.append(dialog);
+  nav.addEventListener("click", (e) => {
+    if (e.target.closest("button")) dialog.close();
+  });
+
+  const list = dialog.querySelector("section"),
+    query = dialog.querySelector("input"),
+    status = dialog.querySelector("p");
+  const tabs = [...dialog.querySelectorAll(".filters button")];
+  let stocked = false;
+  const limit = 60;
+  try {
+    const saved = readStock()?.counts;
+    if (Array.isArray(saved) && [22, 31].includes(saved.length)) {
+      while (saved.length < 31) saved.push(0);
+      const room = Math.max(0, limit - saved.reduce((a, b) => a + b, 0));
+      saved.push(Math.min(2, Math.max(0, room - 1)), Math.min(1, room));
+    }
+    if (Array.isArray(saved) && saved.length === 33) {
+      let room = limit - saved.reduce((a, b) => a + b, 0);
+      for (const n of initialShrimp) {
+        const count = Math.max(0, Math.min(n, room));
+        saved.push(count);
+        room -= count;
+      }
+    }
+    if (
+      saved?.length === species.length &&
+      Array.isArray(saved) &&
+      saved.every((n) => Number.isInteger(n) && n >= 0) &&
+      saved.reduce((a, b) => a + b, 0) <= limit
+    ) {
+      school.counts().forEach((n, i) => {
+        for (let j = n; j < saved[i]; j++) school.add(i);
+        for (let j = n; j > saved[i]; j--) school.remove(i);
+      });
+    }
+  } catch {
+    status.textContent = "当前浏览器无法读取上次的鱼群配置";
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(school.snapshot()));
+  } catch {
+    status.textContent = "当前配色仅本次有效";
+  }
+  function update() {
+    const counts = school.counts(),
+      total = counts.reduce((a, b) => a + b, 0);
+    dialog.querySelector("small").textContent =
+      `缸内共 ${total} · ${counts.filter(Boolean).length} 种`;
+    const focus = document.activeElement;
+    for (const row of list.children) {
+      const i = +row.dataset.id;
+      row.hidden =
+        (!counts[i] && stocked) || !species[i][1].includes(query.value.trim());
+      row.querySelector("output").textContent = counts[i];
+      row.querySelector(".minus").disabled = !counts[i];
+      row.querySelector(".plus").disabled = total >= limit;
+    }
+    if (focus?.closest("article")?.hidden) tabs[1].focus();
+    else if (focus?.disabled)
+      focus.closest("article")?.querySelector(".preview")?.focus();
+    list.classList.toggle(
+      "empty",
+      !list.querySelector("article:not([hidden])"),
+    );
+    if (total >= limit)
+      status.textContent = "已达 60 只显示上限，请先移除部分鱼";
+  }
+  function change(i, delta) {
+    if (delta > 0) school.add(i);
+    else school.remove(i);
+    refresh();
+    status.textContent =
+      (delta > 0 ? "已添加" : "已移除") +
+      (species[i][0] === "Snail" || species[i][4] === "Shrimp"
+        ? " 1 只"
+        : " 1 条") +
+      species[i][1];
+    try {
+      localStorage.setItem(key, JSON.stringify(school.snapshot()));
+    } catch {
+      status.textContent += "，仅本次有效";
+    }
+    update();
+  }
+  for (const [index, i] of order.entries()) {
+    const [id, name] = species[i];
+    const row = document.createElement("article");
+    row.dataset.id = i;
+    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${id}.webp" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
+    row.querySelector(".preview").onclick = () => {
+      dialog.close();
+      selectFish(index);
+    };
+    row.querySelector(".minus").onclick = () => change(i, -1);
+    row.querySelector(".plus").onclick = () => change(i, 1);
+    list.append(row);
+  }
+  tabs.forEach(
+    (tab, i) =>
+      (tab.onclick = () => {
+        stocked = !!i;
+        tabs.forEach((btn) =>
+          btn.setAttribute("aria-pressed", String(btn === tab)),
+        );
+        list.scrollTop = 0;
+        update();
+      }),
+  );
+  query.oninput = update;
+  dialog.querySelector(".close").onclick = () => dialog.close();
+  dialog.onclick = (e) => {
+    if (e.target === dialog && e.clientX < dialog.getBoundingClientRect().left)
+      dialog.close();
+  };
+  launch.onclick = () => {
+    menu[0].onclick();
+    update();
+    dialog.showModal();
+    launch.setAttribute("aria-expanded", "true");
+    dialog.querySelector(".close").focus();
+  };
+  dialog.onclose = () => {
+    launch.setAttribute("aria-expanded", "false");
+    launch.focus();
+  };
+}
