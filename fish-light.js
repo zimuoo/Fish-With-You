@@ -1,3 +1,4 @@
+import { lampHeight, halfEmitter } from "./lamp.js";
 import * as T from "three";
 
 // The strip is parallel to X. Use the existing shadowed key so leaves and
@@ -5,7 +6,7 @@ import * as T from "three";
 export function illuminate(part, skin, fin, state) {
   const m = part.material;
   const compile = m.onBeforeCompile;
-  const eye = /Iris|Pupil/.test(part.name);
+  const eye = /Iris|Pupil|Cornea/.test(part.name);
   const key = m.customProgramCacheKey() + eye;
   m.customProgramCacheKey = () => key + "-strip-" + skin + "-" + fin;
   m.onBeforeCompile = (s) => {
@@ -48,7 +49,7 @@ export function illuminate(part, skin, fin, state) {
               `
    getDirectionalLightInfo( directionalLight, directLight );
    #if UNROLLED_LOOP_INDEX == 0
-    vec3 toBar=vec3(clamp(surfacePoint.x,-3.95,3.95),3.,0.)-surfacePoint;
+    vec3 toBar=vec3(clamp(surfacePoint.x,-${halfEmitter},${halfEmitter}),${lampHeight},0.)-surfacePoint;
     float energy=clamp(5.4/(1.9+dot(toBar,toBar)*.31),.38,1.86);
     directLight.color*=1.+energy*.76;
    #endif`,
@@ -73,7 +74,8 @@ export function illuminate(part, skin, fin, state) {
      float seed=fract(sin(dot(floor(tile),vec2(11.21,23.41)))*4157.);
      vec2 f=fract(tile)-.5;
      float lip=exp(-28.*abs(f.y+.17-1.42*f.x*f.x));
-     float scales=lip*seed*seed*(1.-smoothstep(.12,.24,restPoint.x));
+     float resolve=1.-smoothstep(.22,.95,length(fwidth(restPoint.xy)*vec2(63.,88.)));
+     float scales=resolve*lip*seed*seed*(1.-smoothstep(.12,.24,restPoint.x));
      scatter+=mix(vec3(1.),diffuseColor.rgb,.63)*(band*(.16+.46*scales)+scales*.105*top);
      `
          : fin

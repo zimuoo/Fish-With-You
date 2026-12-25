@@ -6,7 +6,13 @@ export function clearing(x, z) {
   const axis = 0.77 + 0.33 * Math.sin(3 * z + 0.5);
   return Math.abs(x - axis) - (0.36 + 0.56 * z + 0.14 * Math.sin(6 * z));
 }
+export const glassY = -2.79;
+let hasSoil = true;
+export function setSoil(visible) {
+  hasSoil = visible;
+}
 export function floor(x, z) {
+  if (!hasSoil) return glassY;
   const bank = 1 - Math.exp(-0.54 * (x - 0.52) ** 2);
   return (
     -2.33 +

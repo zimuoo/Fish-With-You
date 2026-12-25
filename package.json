@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node motion-test.mjs && node feeding-test.mjs && node algae-test.mjs"
+    "test": "node motion-test.mjs && node feeding-test.mjs && node algae-test.mjs && node breathing-test.mjs"
   },
   "keywords": [],
   "author": "",

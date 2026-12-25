@@ -65,6 +65,105 @@ def blend(a,b,t):
     t=np.clip(t,0,1)[...,None]
     return a*(1-t)+np.array(b)*t
 
+def opercula(group,body,section,hinge,travel,grazer=False):
+    """Fit paired flaps and the flexible lining to the original cheek UVs."""
+    for lining in (False,True):
+        poses=[]
+        for lift in (0,1):
+            mesh=Surface()
+            for side in (-1,1):
+                def point(a,b):
+                    w=sin(pi*b)
+                    angle=(b-.54)*.275
+                    if grazer:
+                        h=sin(tau*angle)
+                        x=.307+.029*h+.036*h*h
+                        lo,hi=.46,.66
+                        for _ in range(14):
+                            mid=(lo+hi)/2
+                            if section(mid,.25)[0][0]<x:lo=mid
+                            else:hi=mid
+                        edge=mid
+                        angle+=.25
+                    else:
+                        edge=hinge-.073*w+.014*(b-.5)
+                    u=edge+(.038 if grazer else .073)*w*(1-a)
+                    if lining:u=edge-.004*w*(1-a)
+                    (x,y,z),tx,ty=section(u,angle)
+                    gap=(.0011+travel*lift)*w
+                    if lining:
+                        z+=gap*a-.002*(1-a)
+                    else:
+                        z+=.00035+w*.0018*sin(pi*a)+gap*a*a
+                    return (x,y,side*z),tx,ty
+                mesh.grid(3 if lining else 12,32,point)
+            poses.append(mesh)
+        mat=material(group.name+'Branchial',(.092,.012,.016),.58) if lining else body.data.materials[0]
+        obj=poses[0].finish(group.name+('GillSlit' if lining else 'Operculum'),mat,group)
+        obj.shape_key_add(name='Basis')
+        target=obj.shape_key_add(name='Exhale')
+        target.data.foreach_set('co',np.asarray(poses[1].xyz,np.float32).ravel())
+
+def inhaling_mesh(group,label,mat,n,m,point):
+    poses=[]
+    for lift in (0,1):
+        mesh=Surface()
+        mesh.grid(n,m,lambda u,v:point(u,v,lift))
+        poses.append(mesh)
+    obj=poses[0].finish(group.name+label,mat,group)
+    obj.shape_key_add(name='Basis')
+    key=obj.shape_key_add(name='Inhale')
+    key.data.foreach_set('co',np.asarray(poses[1].xyz,np.float32).ravel())
+
+def snout(group,section,mat,rows,sides,width,photo=False):
+    # Replace the nose cap. Both meshes use the very same ring and atlas
+    # coordinates at the join, including the mirrored underside of the head.
+    name=group.name.removeprefix('Photo')
+    up=name in ('Medaka','Guppy','Betta','Paradise','Cloud')
+    carp=name in ('Comet','Ranchu','Butterfly','GoldBarb','Tiger')
+    cut=.102 if photo else .958
+    tip=0 if photo else 1
+    body=Surface()
+    body.grid(rows,sides,lambda u,v:section(cut+(1-cut)*u if photo else cut*u,v))
+    trunk=body.finish(name+'Skin',mat,group)
+    height=section(tip,0)[0][1]
+    width=min(width,section(cut,0)[0][2]*.84)
+    gape=max(.0056,width*(.49 if carp else .37))
+    def edge(v,lift):
+        c,s=cos(tau*v),sin(tau*v)
+        upper=s>0
+        # Fixed corners; the lower jaw rotates down and slightly back.
+        y=height+(.002 if up else -.001 if carp else 0)
+        y+=width*(.13 if up else -.045)*s*s
+        y+=s*(.00042+gape*lift*(.29 if upper else .71))
+        setback=.0012 if name in ('Ranchu','Parrot','Discus','Snakehead') else min(.008,width*.46)
+        x=.325-setback*c*c
+        x+=s*s*((.002 if carp else .0005)+lift*(.002 if upper else -.0008))
+        return V((x,y,width*c))
+    def cheek(u,v,lift):
+        c,s=cos(tau*v),sin(tau*v)
+        # Retain the original profile and its tangent on the cheek side.
+        # The narrowing at the tip follows the relaxed jaw instead of a tube.
+        rim=edge(v,lift)
+        t=cut+(tip-cut)*u
+        base,x,y=section(t,v)
+        mix=u*u*(3-2*u)
+        p=V(base).lerp(rim,mix)
+        p.x=base[0]+(rim.x-.325)*mix
+        roll=width*(.065 if carp else .042)*sin(pi*u**7)
+        p+=V((roll*.55,roll*s,roll*c))
+        if photo:
+            _,x,y=section(cut+(tip-cut)*u*.91,v)
+        else:
+            y+=(.5-y)*mix*.86
+        return p,x,y
+    def throat(u,v,lift):
+        p=edge(v,lift).lerp(V((.302,height-.002*lift,0)),u)
+        return p,u,v
+    inhaling_mesh(group,'Lip',mat,16,sides,cheek)
+    inhaling_mesh(group,'Mouth',material(name+'Oral lining',(.021,.004,.006),.86),6,sides,throat)
+    return trunk
+
 def pigment(kind):
     y,x=np.mgrid[-1:1:512j,0:1:1024j]
     n=np.random.default_rng(kind)
@@ -116,7 +215,6 @@ def pigment(kind):
 
 black=material('Pupil',(.002,.003,.004),.11)
 glint=material('Cornea',(.93,1,1),.11)
-mouth=material('Lips',(.074,.037,.022))
 for kind,name in enumerate(['Scalare','Danio','Neon']):
     group=bpy.data.objects.new(name,None);bpy.context.collection.objects.link(group)
     group.location=(-.5,0,1.42-kind*.73)
@@ -142,8 +240,8 @@ for kind,name in enumerate(['Scalare','Danio','Neon']):
         z=w*cos(tau*v)
         cap=min(1,u*42,(1-u)*65)**.39
         return ((u-.5)*.65,s*(hi if s>0 else lo)*cap,z*cap),u,(s+1)*.5
-    body=Surface();body.grid(72,36,section)
-    body.finish(name+'Skin',material(name+'Scale',(.6,.6,.6),.32,pigment(kind)),group)
+    trunk=snout(group,section,material(name+'Scale',(.6,.6,.6),.32,pigment(kind)),72,36,.018 if a else .012)
+    opercula(group,trunk,section,.735 if kind==0 else .802,.012 if kind==0 else .008)
     finmat=material(name+'Membrane',(.32,.34,.31))
     def fan(part,start,end,edge):
         f=Surface()
@@ -191,9 +289,6 @@ for kind,name in enumerate(['Scalare','Danio','Neon']):
             if mat==glint:ex+=.006;ey+=.009
             eyes.grid(12,20,lambda u,v:((ex+radius*sin(pi*u)*cos(tau*v),ey+radius*cos(pi*u),k*([.056,.036,.039][kind]+d+.012*sin(pi*u)*sin(tau*v)*r)),u,v))
         eyes.finish(name+mat.name,mat,group)
-    lips=Surface()
-    lips.grid(8,12,lambda u,v:((.328-.031*(2*u-1)**2,.006+.0025*cos(v*tau),.024*(2*u-1)+.002*sin(v*tau)),u,v))
-    lips.finish(name+'Mouth',mouth,group)
 
 def tube(surface,points,r,n=18,m=6,bark=False):
     phase=R()*tau
@@ -214,14 +309,18 @@ def tube(surface,points,r,n=18,m=6,bark=False):
     surface.grid(n,m,cross)
 
 def veins(kind):
-    v,u=np.mgrid[-1:1:256j,0:1:512j]
+    v,u=np.mgrid[-1:1:512j,0:1:1024j]
+    side_id=np.sign(v)
     v=abs(v)
     tones=[(.37,.695,.144),(.29,.64,.087),(.129,.42,.108),(.648,.147,.189),(.14,.54,.072),(.39,.712,.137)]
     rib=np.exp(-v*32)
     lines=2*pi*(u*(8+kind)-v*(.89+u*.78)+.069*np.sin(u*23))
-    side=np.maximum(0,np.cos(lines))**10
+    lines+=.47*side_id+.32*np.sin(v*5+u*13)+.6*v*v
+    side=np.maximum(0,np.cos(lines))**16
+    fine=np.maximum(0,np.cos(lines*3+.52*np.sin(39*u+13*v)))**8
+    mottling=np.sin(34*u+4*v)*np.cos(11*v-6*u)*.052+.031*np.sin(95*u+23*v)*np.sin(34*v)
     dust=np.random.default_rng(kind).normal(0,.047,v.shape)
-    shade=.52+.47*np.sin(u*2.14)+.27*rib+.08*side+.11*v**5+dust+.069*np.sin(21*u+5*v)*np.cos(12*v)
+    shade=.52+.47*np.sin(u*2.14)+.27*rib+.09*side+.05*fine+mottling+.11*v**5+dust+.069*np.sin(21*u+5*v)*np.cos(12*v)
     return np.array(tones[kind])*shade[...,None]+(.075*rib+.025*side)[...,None]
 
 for idx,species in enumerate(['Hydrocotyle','Rotala','Anubias','Ludwigia','Cryptocoryne','Carpet']):
@@ -230,7 +329,7 @@ for idx,species in enumerate(['Hydrocotyle','Rotala','Anubias','Ludwigia','Crypt
         s=Surface()
         stalk=idx in (1,3)
         points=[(0,0,0),(R()*.08,.34,R()*.08),(.16*R()-.08,.67,.09*R()),(R()*.34-.17,1,.12*R())]
-        if stalk:tube(s,points,.009)
+        if stalk:tube(s,points,.006)
         count=[4,20,7,18,9,9][idx]
         for j in range(count):
             a=j*2.399+R()*.51
@@ -244,56 +343,87 @@ for idx,species in enumerate(['Hydrocotyle','Rotala','Anubias','Ludwigia','Crypt
                 base=(h*.26*cos(a),h,h*.26*sin(a))
                 tube(s,[(0,-.025,0),(base[0]*.39,h*.55,base[2]*.42),base],.009 if idx!=5 else .005,8,4)
                 start=V(base)
+            # The two long-stemmed plants are stretched vertically in the tank.
+            if stalk:
+                height*=.46
+                width*=1.18
             twist=(R()-.5)*(1.03 if idx==0 else 1.62)
             bend=R()-.5
             def blade(t,b):
                 v=b*2-1
                 angle=a+t*bend
                 edge=sin(pi*t)**([.44,.86,.71,.67,.81,.53][idx])
-                if idx==0:edge*=1+.022*cos(11*pi*t)
+                if idx==0:edge*=1+.061*cos(11*pi*t)
+                if idx==2:edge*=1+.028*sin(6*pi*t+a)
+                edge*=1+.024*sin(32*t+v*1.9+a)
                 if idx==4:edge*=1+.14*sin(8*pi*t)
                 w=v*width*edge
                 along=t*length
                 if idx==0:along-=length*.28*edge*(1-t)
                 up=t*height+length*sin(pi*t)*(.102 if idx==0 else .22 if idx!=4 else .53)
-                up+=w*(.107*v+twist*t+.071*sin(t*15+a))+.006*exp(-v*v*90)*edge
+                up+=w*(.19*v+twist*t+.092*sin(t*15+a))+.004*exp(-v*v*62)*edge
+                up+=length*(.058*sin(t*pi*2+a)*t-.14*t**3*(1-u))
+                if stalk:up*=.72
+                if idx==4:up-=.18*t**4*(1-u)
                 p=start+V((along*cos(angle)-w*sin(angle),up,along*sin(angle)+w*cos(angle)))
                 return p,t,b
-            s.grid(14 if idx in (0,2,4) else 8,8 if idx in (0,2,4) else 4,blade)
+            s.grid(21 if idx in (0,2,4) else 10,12 if idx in (0,2,4) else 6,blade)
         specimen=s.finish(species+str(variant),mat)
         specimen.location=(-3.3+idx*1.32,1.5+variant*1.12,0)
 
 # Waterworn root: a rotation-minimising frame follows the full spine.
 # Split grain spirals gently around the cambium and branches emerge in flares.
 wood=Surface()
-patina=[]
+radii=[]
+
 wood_rng=random.Random(258)
 W=wood_rng.random
 def branch(points,r,depth):
+    start=len(wood.xyz)
     phase=W()*tau
     offset=W()
     steps,sides=((122,88) if depth==2 else (38,26) if depth else (22,12))
     prior=V((0,0,1))
+    # Breaks occur at different diameters. Keep the torn lip irregular,
+    # then roll it back into recessed end grain rather than a needle.
+    stub=(.135 if depth==2 else .39)+.17*offset
+    # Bend the final internode twice, with a shorter change of direction
+    # where the branch snapped. Follow the new centreline for the normals.
+    controls=points
+    points=list(map(V,points))
+    end=points.pop()
+    prev=points[-1]
+    axis=(end-prev).normalized()
+    across=axis.cross(V((0,0,1))).normalized()
+    bend=across*cos(phase)+axis.cross(across)*sin(phase)
+    elbow=bend*min(.16,(end-prev).length*.36)
+    points.extend([prev.lerp(end,.53)+elbow*.52,prev.lerp(end,.82)+elbow*.32,end+elbow*.69])
+    bias=.24+.46*abs(sin(phase))
     for i in range(steps+1):
         t=i/steps
         c=curve(points,t)
         axis=(curve(points,min(1,t+.002))-curve(points,max(0,t-.002))).normalized()
         n=axis.cross(prior).normalized()
         prior=n.cross(axis).normalized()
-        taper=(1-t*.99)**.83
-        flare=(1+.28*exp(-t*9)) if depth<2 else 1
-        swell=1+.073*sin(17*t+phase)+.032*sin(44*t)
+        taper=stub+(1-stub)*(1-t)**1.08
+        wear=max(0,(t-.72)/.28)**2
+        taper*=1-.26*wear
+        flare=(1+1.12*exp(-t*5.7)) if depth<2 else 1
+        swell=1+min(1,r*6)*(.073*sin(17*t+phase)+.032*sin(44*t))
+        radii.append(((c.x,-c.z,c.y),r*taper*flare))
         twist=.32*sin(8*t+phase)+.16*cos(t*17+phase)
         for j in range(sides+1):
             angle=tau*j/sides
             a=angle+twist
             # Deep rounded cavities, eroded ridges and narrow axial splits.
-            split=(.5+.5*cos(7*a+.48*sin(4*a+phase)+1.9*t))**6
+            split=(.5+.5*cos(7*a+.76*sin(4*a+phase)+1.9*t))**8
+            split*=.62+.34*sin(17*t+3*a+phase)
             ribs=.11*sin(3*a+phase)+.085*cos(5*a+4*t)+.037*sin(13*a+phase+8*t)
             relief=.018*cos(21*a+9*t+phase)+.012*sin(49*t+17*a)
-            radius=r*taper*flare*swell*(1+ribs+relief-.165*split)
+            radius=r*taper*flare*swell*(1+.51*ribs+relief-.11*split-.29*wear*max(0,cos(3*a+phase))**4)
             out=n*cos(angle)+prior*sin(angle)
-            point=c+out*radius
+            tear=bias*sin(a+phase)+.24*cos(3*a-phase)+.11*sin(9*a+phase)-.47*max(0,cos(3*a+phase))**14
+            point=c+out*radius+axis*(wear*tear*r*stub*1.68)
             # Turn outer rootlets smoothly back inside the four glass panes.
             if abs(point.x)>4.42:
                 point.x=(4.42+.48*np.tanh((abs(point.x)-4.42)/.48))*(1 if point.x>0 else -1)
@@ -302,12 +432,25 @@ def branch(points,r,depth):
             if point.y < -2.52:point.y=-2.52-.18*np.tanh((-2.52-point.y)/.18)
             wood.xyz.append((point.x,-point.z,point.y))
             wood.uv.append((.008+.98*t,j/sides+offset+twist/tau))
-            shade=(1-.58*split)*(1-.57*exp(-10*t) if depth<2 else 1)
-            moss=max(0,out.y)**2*max(0,.61*sin(22*t+phase)+.4*cos(33*t+3*a)+.45)
-            patina.append((shade*(1-.4*moss),shade*(1+.58*moss),shade*(1-.15*moss),1))
             k=len(wood.xyz)-1
             if i*j:wood.faces.append((k-sides-2,k-1,k,k-sides-1))
+    wood.faces.append(tuple(range(start,start+sides)))
+    ring=len(wood.xyz)-sides-1
+    # Work from the bounded rim so the centre cannot project past the glass.
+    c=sum((V((x,y,-z)) for x,z,y in wood.xyz[ring:ring+sides]),V((0,0,0)))/sides
+    for layer,fraction in enumerate((.91,.72,.45,.17,.0)):
+        for j in range(sides+1):
+            x,z,y=wood.xyz[ring+j]
+            edge=V((x,y,-z))
+            angle=tau*j/sides
+            recessed=(.031 if layer==0 else -.76*(1-fraction))+.029*cos(5*angle)*fraction
+            point=c.lerp(edge,fraction)+axis*(r*stub*recessed)
+            wood.xyz.append((point.x,-point.z,point.y))
+            wood.uv.append((.68+.08*fraction*cos(angle),offset+.31*fraction*sin(angle)))
+            k=len(wood.xyz)-1
+            if j:wood.faces.append((k-sides-2,k-1,k,k-sides-1))
     if not depth:return
+    points=controls
     for j in range(8 if depth==2 else 2):
         t=.13+(.76*((j+W())/8) if depth==2 else W()*.57)
         base=curve(points,t)
@@ -323,7 +466,10 @@ def branch(points,r,depth):
         flare=out*(.08+.21*W())*length
         hook=V((W()-.45,W()-.56,W()-.5))*length*.39
         childrad=r*(1-t)**.74*(.24+.31*W())
-        branch([base,base+d*.32+flare,base+d*.69+hook,end,end+d*.21-hook*.44],childrad,depth-1 if childrad>.077 else 0)
+        lengthScale=min(1,.32+childrad*7.5)
+        d*=lengthScale
+        end=base+d
+        branch([base,base+d*.23+axis*length*.14+flare*lengthScale*.53,base+d*.69+hook*lengthScale,end,end+d*.14-hook*.22],max(.052,childrad),depth-1 if childrad>.077 else 0)
 
 branch([(-2.37,-2.45,-.36),(-1.69,-1.31,-.42),(-.72,-.54,-.68),(.38,-.074,-.73),(1.25,.87,-.99),(2.42,1.55,-1.32)],.69,2)
 branch([(-2.11,-2.19,-.39),(-1.63,-1.32,-.24),(-1.91,-.32,-.49),(-1.64,.38,-.68),(-1.31,1.35,-1.17)],.399,2)
@@ -348,21 +494,120 @@ for x,y in [(.32,.18),(.51,.69),(.64,.37),(.75,.88),(.16,.54),(.53,.04)]:
     z+=dy*1.34*np.exp(-rr*rr*.48)
     knots+=(.18*np.cos(24*rr)-.16)*np.exp(-2*rr*rr)-.57*np.exp(-rr*rr*23)
 cloud=field(u,z,10,17)
-grain=.11*cloud+.155*field(u,z,12,57)+.128*field(u,z,21,146)+.099*field(u,z,41,319)
+grain=.18*cloud+.13*field(u,z,12,57)+.128*field(u,z,21,146)+.099*field(u,z,41,319)
 cracks=np.clip((field(u,z,8,109)-1.03)*2,0,1)
 pits=np.clip((field(u,v,209,145)-1)*1.6,0,1)
-tone=np.clip(.78+grain+knots-.44*cracks-.21*pits+.09*noise.normal(size=u.shape),.1,1.42)
-timber=tone[...,None]*np.array([.50,.287,.164])+(np.maximum(0,tone-.8)**2)[...,None]*np.array([.091,.24,.22])
-log=wood.finish('Bogwood',material('Heartwood',(.15,.067,.022),.83,timber))
-tint=log.data.color_attributes.new(name="Oxidation",type='FLOAT_COLOR',domain='POINT')
-tint.data.foreach_set("color",np.asarray(patina,np.float32).ravel())
+fibres=field(u,z,52,390)
+checks=np.clip((field(u,z,20,168)-.93)*2,0,1)*np.clip(.58+field(u,v,11,23),0,1)
+tone=np.clip(.70+.36*grain+.46*knots-.21*cracks-.22*pits+.059*noise.normal(size=u.shape)+.058*field(u,v,73,94)+.082*fibres-.31*checks,.14,1.21)
+timber=tone[...,None]*np.array([.46,.312,.218])+(np.maximum(0,tone-.8)**2)[...,None]*np.array([.091,.24,.22])
+# Weld the whole root mass before weathering. A separate source retains
+# the longitudinal UV field through the voxel union.
 import bmesh
+source=wood.finish('Fibre guides',material('Heartwood',(.15,.067,.022),.76,timber))
+bm=bmesh.new()
+bm.from_mesh(source.data)
+bmesh.ops.remove_doubles(bm,verts=bm.verts[:],dist=.000005)
+bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:])
+bm.to_mesh(source.data)
+bm.free()
+log=source.copy()
+log.data=source.data.copy()
+log.name=log.data.name='Bogwood'
+bpy.context.collection.objects.link(log)
+bpy.context.view_layer.objects.active=log
+log.select_set(True)
+log.data.remesh_voxel_size=.016
+log.data.use_remesh_preserve_volume=False
+bpy.ops.object.voxel_remesh()
+def apply_modifier(kind,**settings):
+    mod=log.modifiers.new(kind,kind)
+    for key,value in settings.items():setattr(mod,key,value)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+apply_modifier('SMOOTH',factor=.73,iterations=4)
+# Remove isolated remnants under the voxel threshold.
 bm=bmesh.new()
 bm.from_mesh(log.data)
-bmesh.ops.remove_doubles(bm,verts=bm.verts[:],dist=.000005)
+seen=set()
+loose=[]
+for vertex in bm.verts:
+    if vertex in seen:continue
+    part=[vertex]
+    seen.add(vertex)
+    for vert in part:
+        for e in vert.link_edges:
+            other=e.other_vert(vert)
+            if other not in seen:
+                seen.add(other)
+                part.append(other)
+    if len(part)<700:loose.extend(part)
+if loose:bmesh.ops.delete(bm,geom=loose,context='VERTS')
 bm.to_mesh(log.data)
 bm.free()
 log.data.update()
+
+def vectors(field):
+    data=np.empty(len(log.data.vertices)*3,np.float32)
+    log.data.vertices.foreach_get(field,data)
+    return data.reshape(-1,3)
+
+# Continuous noise in object space crosses every UV island and fork.
+lattice=noise.normal(size=(73,73,73)).astype(np.float32)
+def weather(coords,rate):
+    p=coords*rate
+    base=np.floor(p).astype(np.int32)
+    f=p-base
+    f=f*f*(3-2*f)
+    out=np.zeros(len(p))
+    for i in range(8):
+        corner=np.array([i&1,(i>>1)&1,(i>>2)&1])
+        idx=(base+corner)%73
+        out+=lattice[tuple(idx.T)]*np.prod(np.where(corner,f,1-f),axis=1)
+    return out
+xyz=vectors('co')
+normal=vectors('normal')
+stain=weather(xyz,3.4)
+pockets=np.clip((weather(xyz,7.3)+.36*stain-.64)*1.3,0,1)
+chips=np.clip((weather(xyz,19.1)-.63)*1.45,0,1)
+rough=weather(xyz,31)
+# A given cavity depth would completely cut across the small twigs.
+from mathutils.kdtree import KDTree
+tree=KDTree(len(radii))
+for i,(center,radius) in enumerate(radii):tree.insert(center,i)
+tree.balance()
+thickness=np.array([radii[tree.find(co)[1]][1] for co in xyz])
+strength=np.clip((thickness-.023)*6,.075,1)
+loss=(.008*weather(xyz,10.6)-.039*pockets**2-.013*chips+.0035*rough)*strength
+log.data.vertices.foreach_set('co',(xyz+normal*loss[:,None]).astype(np.float32).ravel())
+log.data.update()
+apply_modifier('SMOOTH',factor=.49,iterations=2)
+apply_modifier('DECIMATE',ratio=min(1,58000/len(log.data.vertices)))
+log.data.update()
+if not log.data.uv_layers:log.data.uv_layers.new()
+apply_modifier('DATA_TRANSFER',object=source,use_loop_data=True,data_types_loops={'UV'},loop_mapping='POLYINTERP_NEAREST')
+bpy.data.objects.remove(source,do_unlink=True)
+data=log.data
+data.polygons.foreach_set('use_smooth',[True]*len(data.polygons))
+xyz=vectors('co')
+normal=vectors('normal')
+# Local concavity darkens sheltered wood. Pale mineral deposits survive
+# on raised ridges while water-darkened hollows break up the grain.
+edges=np.empty(2*len(data.edges),np.int32)
+data.edges.foreach_get('vertices',edges)
+a,b=edges.reshape(-1,2).T
+src,dst=np.r_[a,b],np.r_[b,a]
+d=xyz[dst]-xyz[src]
+curv=np.sum(normal[src]*d,axis=1)/np.maximum(.0001,np.linalg.norm(d,axis=1))
+shade=np.bincount(src,curv)/np.maximum(1,np.bincount(src))
+scour=np.clip(-shade*2.7,0,.38)
+stain=weather(xyz,3.4)
+pockets=np.clip((weather(xyz,7.3)+.36*stain-.64)*1.3,0,1)
+lichen=np.clip(.43*weather(xyz,4.6)+.28*weather(xyz,17)+normal[:,2]*.43-.27,0,.78)
+tone=np.clip(.86-.22*stain+.125*weather(xyz,12.7)+.089*weather(xyz,34)-.37*pockets-2.7*shade,.18,1.55)
+rgba=np.column_stack((tone*(1-.19*lichen),tone*(1+.32*lichen+scour*.38),tone*(1+.21*lichen+scour*.82),np.ones(len(xyz))))
+tint=data.color_attributes.new(name='Oxidation',type='FLOAT_COLOR',domain='POINT')
+tint.data.foreach_set('color',rgba.astype(np.float32).ravel())
+print('Weathered bogwood:',len(data.vertices),'vertices',len(data.polygons),'faces')
 log.location=(0,5.9,2.35)
 bpy.ops.wm.save_as_mainfile(filepath=str(root/'modeling'/'Freshwater.blend'),compress=True)
 bpy.ops.export_scene.gltf(filepath=str(root/'public'/'freshwater.glb'),export_format='GLB',export_vertex_color='ACTIVE',export_yup=True,export_image_format='AUTO')

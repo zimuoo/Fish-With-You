@@ -168,8 +168,8 @@ for i,(name,h,w,neck,length,span,notch,dorsal,anal,base,belly,fin) in enumerate(
         snout=1-.095*exp(-((t-.924)/.051)**2)
         belly_curve=1+(.21 if i in (5,10,15) else .089)*sin(pi*t)*max(0,-sin(a))
         return ((t-.5)*.65,lift+r*sin(a)*cap*snout*belly_curve,d*cos(a)*cap*gill),t,.5+.5*sin(a)
-    body=Surface();body.grid(56,28,section)
-    body.finish(name+'Skin',material(name+'Scales',rgb(base),.35,albedo(i,base,belly)),group)
+    trunk=snout(group,section,material(name+'Scales',rgb(base),.35,albedo(i,base,belly)),56,36,min(.023,w*.235))
+    opercula(group,trunk,section,.785 if deep else .801,min(.015,w*.155))
     def web(part,fn,tail=False):
         shape=Surface()
         shape.grid(92 if i in (1,17,18) else 56,14,fn)
@@ -242,7 +242,7 @@ for i,(name,h,w,neck,length,span,notch,dorsal,anal,base,belly,fin) in enumerate(
         hood=Surface()
         for j in range(13):
             ang=j*2.4
-            hood.grid(14,16,lambda u,v:((.236+.067*cos(ang)+.085*sin(pi*u)*cos(tau*v),.024+.066*sin(ang)+.088*cos(pi*u),.048*sin(j*1.1)+.084*sin(pi*u)*sin(tau*v)),u,v))
+            hood.grid(14,16,lambda u,v:((.217+.041*cos(ang)+.061*sin(pi*u)*cos(tau*v),.073+.049*sin(ang)+.067*cos(pi*u),.048*sin(j*1.1)+.084*sin(pi*u)*sin(tau*v)),u,v))
         hood.finish(name+'Hood',material('Wen',(.95,.124,.005),.39),group)
     iris=material(name+'Iris',(.82,.34,.07) if deep else (.58,.66,.62),.28)
     location=.892 if i==6 else .864 if deep else .894
@@ -253,8 +253,5 @@ for i,(name,h,w,neck,length,span,notch,dorsal,anal,base,belly,fin) in enumerate(
             rad=(.034 if deep else .026)*scale
             eyes.grid(12,16,lambda u,v:(((location-.5)*.65+rad*sin(pi*u)*cos(tau*v)+.006*(mat==spark),lift+.13*r+rad*cos(pi*u)+.007*(mat==spark),side*((.13 if i==15 else depth)+offset+.01*scale*sin(pi*u)*sin(tau*v))),u,v))
         eyes.finish(name+mat.name,mat,group)
-    lips=Surface()
-    lips.grid(10,8,lambda u,v:((.326-.019*(2*u-1)**2,dimensions(1)[2]+.002*cos(v*tau),w*.42*(2*u-1)+.002*sin(v*tau)),u,v))
-    lips.finish(name+'Mouth',pupil,group)
 bpy.ops.wm.save_as_mainfile(filepath=str(root/'modeling'/'Collection.blend'),compress=True)
 bpy.ops.export_scene.gltf(filepath=str(root/'public'/'collection.glb'),export_format='GLB',export_yup=True)

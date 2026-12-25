@@ -1,7 +1,15 @@
+import { leafSurface } from "./foliage.js";
+import { breathe } from "./breathing.js";
 import { front } from "./dimensions.js";
 import * as T from "three";
 import { floor } from "./substrate.js";
-import { isShrimp, shrimpTypes, shrimpModel, forage } from "./shrimp.js";
+import {
+  isShrimp,
+  shrimpTypes,
+  shrimpModel,
+  forage,
+  shrimpSpawns,
+} from "./shrimp.js";
 import { species, initialShrimp } from "./catalog.js";
 const { sin, cos, PI } = Math,
   V = T.Vector3,
@@ -51,6 +59,7 @@ export function leafRoute(side) {
     return { p, f, n, b };
   }
   const positions = [],
+    coords = [],
     colors = [],
     idx = [];
   for (let i = 0; i <= 96; i++) {
@@ -71,6 +80,7 @@ export function leafRoute(side) {
               0.028 * sin(21 * u + 3 * v) * edge -
               0.018 * edge * rib),
         );
+      coords.push(1 - u, v);
       positions.push(pt.x, pt.y, Math.min(wall, pt.z));
       const l =
         (0.67 +
@@ -94,6 +104,7 @@ export function leafRoute(side) {
     ["color", colors],
   ])
     g.setAttribute(key, new T.Float32BufferAttribute(data, 3));
+  g.setAttribute("uv", new T.Float32BufferAttribute(coords, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   const leaf = new T.Mesh(
@@ -109,7 +120,7 @@ export function leafRoute(side) {
       new T.QuadraticBezierCurve3(
         curve.getPoint(1),
         new V(x - side * 1.32, -1.63, 1.05),
-        new V(x - side * 1.21, -2.39, 0.97),
+        new V(x - side * 1.21, -2.79, 0.97),
       ),
       20,
       0.022,
@@ -117,6 +128,8 @@ export function leafRoute(side) {
     ),
     new T.MeshStandardMaterial({ color: 0x599435 }),
   );
+  leaf.material.onBeforeCompile = (s) =>
+    leafSurface(s, "vec2(uv.x,uv.y)", "0.42");
   leaf.add(stem);
   // The glass contact and stem stay fixed. The centre and its riders move together.
   const flex = Array.from({ length: 97 }, (_, i) => weight(i / 96));
@@ -175,12 +188,15 @@ export function grazerModel(source, type) {
       }
       return;
     }
-    if (part.name === "EaterSkin" || part.name === "SuckerLip") {
+    if (
+      /^Eater(Skin|Operculum)$/.test(part.name) ||
+      part.name.endsWith("SuckerLip")
+    ) {
       mat.emissiveMap = mat.map;
       mat.emissive.setRGB(0.24, 0.12, 0.016);
     }
-    const oral = part.name.startsWith("Sucker");
-    const skin = part.name === "EaterSkin";
+    const oral = part.name.endsWith("SuckerLip");
+    const skin = /^Eater(Skin|Operculum)$/.test(part.name);
     const paired = /^(Fin|Ray)(Pectoral|Pelvic)/.test(part.name);
     function bend(s) {
       s.uniforms.grazeTime = clock;
@@ -216,8 +232,23 @@ export function grazerModel(source, type) {
         `,
           );
       }
+      const wave = `
+        uniform float grazeTime;
+        uniform vec4 grip;
+        varying vec2 pad;
+        // Tangent along the spine. The suction disc lies ahead of the hinge.
+        float bendAt(float d) {
+          float t=grazeTime;
+          float beat=12.1*t+1.25*sin(2.35*t);
+          float drive=.34+.66*smoothstep(-.55,.9,sin(2.35*t+.7));
+          float swim=.66*drive*sin(beat-7.8*d)+.13*sin(3.1*t-3.*d);
+          float brace=.19*sin(4.6*t-5.4*d)+.093*sin(2.1*t-2.7*d);
+          brace+=grip.z*3.8*sin(1.7*t-4.*d);
+          return smoothstep(0.,.65,d)*mix(swim,brace,grip.x);
+        }
+      `;
       s.vertexShader =
-        "uniform float grazeTime;uniform vec4 grip; varying vec2 pad;\n" +
+        wave +
         s.vertexShader.replace(
           "#include <begin_vertex>",
           `
@@ -229,7 +260,7 @@ export function grazerModel(source, type) {
    float ring=smoothstep(.18,.49,uv.x);
    float contact=1.-smoothstep(.68,.98,uv.x);
    float pressure=grip.y*contact;
-   float jaw=sin(t*14.)*.065*(1.-ring);
+   float jaw=grip.y*sin(t*14.)*.038*(1.-ring);
    transformed.x=.451+(position.x-.451)*(1.+jaw+pressure*mix(-.32,.14,ring));
    transformed.z*=1.+pressure*mix(-.06,.13,ring);
    transformed.y=max(0.,position.y-pressure*.0021*ring)+.002*(grip.x-grip.y)*contact;`
@@ -246,19 +277,41 @@ export function grazerModel(source, type) {
      paired
        ? `float fan=load*smoothstep(.05,.13,abs(position.z));
     transformed.z*=1.+fan*(.108+.078*grip.y);
-    transformed.x-=fan*.018*grip.y;`
+    transformed.x-=fan*.018*grip.y;
+    float stroke=smoothstep(.065,.15,abs(position.z))*smoothstep(.04,.19,.33-position.x);
+    transformed.x+=stroke*.026*sin(8.*t+position.z*4.);
+    transformed.y+=stroke*.018*(1.+cos(8.*t+position.z*4.));
+    transformed.z+=sign(position.z)*stroke*.017*sin(8.*t);`
        : ""
    }
-   float aft=max(0.,.31-position.x);
+   // Integrate the centreline instead of stretching the tail sideways.
+   float aft=max(0.,.34-position.x);
+   float ds=aft/8.;
+   vec2 spinePos=vec2(.34,0.);
+   for(int i=0;i<8;i++){
+     float theta=bendAt((float(i)+.5)*ds);
+     spinePos-=ds*vec2(cos(theta),sin(theta));
+   }
+   float turn=bendAt(aft);
+   if(aft>0.) transformed.xz+=spinePos+vec2(-sin(turn),cos(turn))*transformed.z
+       -vec2(position.x,transformed.z);
    float follow=smoothstep(.06,.82,.45-position.x);
    transformed.x-=grip.z*follow;
    transformed.y+=grip.z*.22*follow*(1.-follow);
-   transformed.z+=aft*aft*(1.-grip.x)*(.07*sin(6.*t+7.*position.x)+.15*sin(2.2*t+4.*position.x));
+   transformed.y+=grip.x*smoothstep(.41,.81,aft)*(.014+.012*sin(4.6*t-5.*aft));
    transformed.z+=follow*grip.w;
-   transformed.z*=1.+.036*sin(5.4*t)*exp(-110.*pow(abs(position.x-.29),2.));`
+   transformed.z*=1.+.009*sin(5.4*t-2.24)*exp(-110.*pow(abs(position.x-.29),2.));`
    }
    `,
         );
+      if (!oral) {
+        s.vertexShader = s.vertexShader.replace(
+          "#include <beginnormal_vertex>",
+          `#include <beginnormal_vertex>
+           float twist=bendAt(max(0.,.34-position.x));
+           objectNormal.xz=mat2(cos(twist),sin(twist),-sin(twist),cos(twist))*objectNormal.xz;`,
+        );
+      }
     }
     mat.onBeforeCompile = bend;
     mat.customProgramCacheKey = () => "graze" + oral + skin + paired;
@@ -273,6 +326,7 @@ export function grazerModel(source, type) {
   });
   obj.userData.feed = (t) => {
     clock.value = t;
+    if (type === eater) breathe(obj, 5.4 * t);
     feelers.forEach((part, i) => {
       part.rotation.y =
         0.16 * sin(1.67 * t + i * 2.7) + 0.056 * sin(3.5 * t + i);
@@ -367,7 +421,10 @@ export function wipe(obj, t, index) {
       wall - 0.92 * sin(angle),
     );
     n = new V(-sin(angle), 0, -cos(angle));
-    f = new V(0, 1, 0);
+    // Lead with the head as the fish crosses the corner, then straighten
+    // before reattaching. Leave clearance behind for the caudal fin.
+    const bank = 0.64 * sin(PI * a) ** 2;
+    f = new V(cos(angle) * sin(bank), cos(bank), -sin(angle) * sin(bank));
   } else if (u < 31) {
     const v = scrape(u, 17, 14, 38, grip);
     const angle = PI * Math.min(1, (v - 17) / 6);
@@ -390,26 +447,32 @@ export function wipe(obj, t, index) {
     grip.x = grip.y = 1 - ramp(31, 31.7);
     const angle = half * ramp(31, 35);
     const x = pane - 1.29 * sin(angle);
+    const descent = angle + 0.28 * sin(2 * angle);
     const y = floor(side * x, zBed) + 0.037;
-    p = new V(x, y + (-1.04 - y) * cos(angle), zBed);
+    p = new V(x, y + (-1.04 - y) * cos(descent), zBed);
     f = new V(-sin(angle), -cos(angle), 0);
     n = new V(-cos(angle), sin(angle), 0);
   } else if (u < 51) {
-    const a = ramp(35, 51),
+    // A low excursion over the soil between two grazing stops.
+    const a = 0.55 * ramp(35, 51) + 0.45 * ramp(39, 48),
       wiggle = sin(PI * a);
     const x =
       pane -
       1.29 -
       (pane - 1.29 - 0.52) * a +
       wiggle * (0.072 * sin(u * 1.85) + pulse);
-    const z = zBed + 0.034 * wiggle * sin(u * 1.4);
+    const arc = PI * ramp(39, 48);
+    const liftOff = sin(arc) ** 2;
+    const z = zBed - 0.32 * liftOff;
+    grip.x = 0.76 * (1 - liftOff) * ramp(35, 36) * (1 - ramp(50, 51));
     const y = floor(side * x, z) + 0.037;
     // Follow the substrate under the body as well as under the lips.
     const lift = Math.max(0, floor(side * (x + reach), z) + 0.044 - y);
     const pitch = wiggle * (lift / reach + 0.026 + 0.012 * sin(3 * u));
-    p = new V(x, y, z);
-    f = new V(-1, -pitch, wiggle * 0.049 * sin(u * 1.82)).normalize();
-    n = new V(-pitch, 1, 0).normalize();
+    const climb = 0.36 * sin(2 * arc) * liftOff;
+    p = new V(x, y + 0.52 * liftOff, z);
+    f = new V(-1, climb - pitch, -0.18 * sin(2 * arc) * liftOff).normalize();
+    n = new V(climb - pitch, 1, 0).normalize();
   } else if (u < 55) {
     const a = ramp(51, 55),
       angle = half * a;
@@ -444,10 +507,14 @@ export function wipe(obj, t, index) {
 }
 export function residents(scene, assets, fish, wake, algae) {
   const trails = [leafRoute(-1), leafRoute(1)];
-  for (const r of trails) scene.parent.add(r.leaf);
+  for (const r of trails) {
+    r.leaf.userData.decor = "leaves";
+    scene.parent.add(r.leaf);
+  }
   const ids = [snail, eater, ...shrimpTypes];
   const groups = Object.fromEntries(ids.map((id) => [id, []]));
   const slots = new Set();
+  const spawn = shrimpSpawns();
   const wild = species.findIndex(([id]) => id === "WildShrimp");
   function add(type) {
     if (!isGrazer(type)) return fish.add(type);
@@ -462,6 +529,7 @@ export function residents(scene, assets, fish, wake, algae) {
       while (slots.has(slot)) slot++;
       slots.add(slot);
       o.userData.slot = slot;
+      if (slot !== 1 && slot !== 4) o.userData.spawn = spawn();
       o.userData.spots.value = slot * 0.39;
     }
     groups[type].push(o);
@@ -491,7 +559,7 @@ export function residents(scene, assets, fish, wake, algae) {
       }
     groups[snail].forEach((obj, i) => {
       const phase = t + 53 + i * 61;
-      if (i < 2) crawl(obj, trails[i], phase);
+      if (i < 2 && trails[i].leaf.visible) crawl(obj, trails[i], phase);
       else {
         const a = t * 0.064 + i * 2.4;
         const f = new V(-sin(a), cos(a), 0),
@@ -500,8 +568,10 @@ export function residents(scene, assets, fish, wake, algae) {
           obj,
           {
             p: new V(
-              (((i - 2) % 9) - 4) * 0.82 + 0.44 * cos(a),
-              1.55 - (Math.floor((i - 2) / 9) % 6) * 0.58 + 0.44 * sin(a),
+              (((i + 7) % 9) - 4) * 0.82 + 0.44 * cos(a),
+              1.55 -
+                (Math.floor(Math.max(0, i - 2) / 9) % 6) * 0.58 +
+                0.44 * sin(a),
               wall,
             ),
             f,

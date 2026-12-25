@@ -1,3 +1,4 @@
+import { breathe } from "./breathing.js";
 import { front } from "./dimensions.js";
 import { feeding } from "./feeding.js";
 import { pumpCurrent } from "./pump.js";
@@ -45,25 +46,25 @@ export function specimen(model, state) {
   group.traverse((part) => {
     if (!part.isMesh) return;
     if (model.name.startsWith("Photo")) {
-      if (part.name.endsWith("Skin")) smoothSeam(part.geometry);
+      if (/Skin$|Cornea$|Lip$/.test(part.name)) smoothSeam(part.geometry);
       photoMaterial(part, state);
       illuminate(
         part,
-        part.name.endsWith("Skin"),
-        !part.name.endsWith("Skin"),
+        /Skin$|Lip$/.test(part.name),
+        !/Skin$|Cornea$|Operculum$|Lip$|Mouth$|GillSlit$/.test(part.name),
         state,
       );
       return;
     }
     const fin = /Tail|Dorsal|Anal|Pectoral|Adipose|Pelvic/.test(part.name);
-    const skin = part.name.endsWith("Skin");
+    const skin = /Skin$|Operculum$|Lip$/.test(part.name);
     const pectoral = part.name.includes("Pectoral");
     const material = (part.material = part.material.clone());
     material.side = T.DoubleSide;
     part.receiveShadow = true;
-    if (skin) {
+    if (/Skin$|Lip$/.test(part.name)) {
       smoothSeam(part.geometry);
-      part.castShadow = true;
+      part.castShadow = !part.name.endsWith("Lip");
       part.customDepthMaterial = new T.MeshDepthMaterial({
         depthPacking: T.RGBADepthPacking,
       });
@@ -76,7 +77,7 @@ export function specimen(model, state) {
       material.forceSinglePass = true;
     }
     if (skin) {
-      material.bumpMap = material.map;
+      material.bumpMap = part.name.endsWith("Lip") ? null : material.map;
       material.bumpScale = state.type > 2 ? 0.0007 : 0.00028;
       material.map.anisotropy = 4;
     }
@@ -444,6 +445,9 @@ export function school(
       motion.x += dt * (angel ? 4.1 : 8.3) * (1.02 + effort);
       motion.y = (angel ? 0.13 : 0.19) + effort * 0.29;
       motion.z = -s.turn * 0.37;
+      const rate = photo ? (dart ? 8 : 6) : 3.8 + base * 4.2;
+      s.breath = (s.breath ?? s.phase) + dt * (rate + 2 * effort);
+      breathe(model, s.breath);
       if (photo) {
         const drive = Math.min(1, kick + Math.abs(s.turn) * 0.27);
         motion.x += dt * ((dart ? 13 : 10) * drive - 4);
@@ -601,6 +605,8 @@ export function portraits(scene, assets) {
         1.09 + 0.14 * q * q,
       );
       o.rotation.set(-omega * 0.092, yaw, 0.048 * cos(phase * 2.1), "YXZ");
+      const rate = photoName(type) ? (fast ? 8 : 6) : 3.8 + species[type][3] * 4.2;
+      breathe(o, t * rate);
       motion.value.set(
         (fast ? 13 : 7.3) * t + 1.54 * sin(beat),
         0.048 + 0.19 * drive + 0.065 * Math.abs(omega),

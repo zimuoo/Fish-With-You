@@ -214,23 +214,36 @@ for (let i = 0; i < 120 * 60; i++) {
 assert(holds > 800 && pulls > 300 && advances > 1800);
 console.log("Glass grip passed", { holds, pulls, advances });
 
-const { forage, shrimpTypes } = await import("./shrimp.js");
+const { forage, shrimpTypes, grazingHeight, shrimpSpawns } =
+  await import("./shrimp.js");
 const trails = [leafRoute(-1), leafRoute(1)];
 assert.equal(shrimpTypes.length, 4);
+const spawn = shrimpSpawns(rand);
+for (let group = 0; group < 50; group++) {
+  const batch = Array.from({ length: 4 }, spawn);
+  assert(batch.some((p) => p.z > 1.35) && batch.some((p) => p.z < -1.35));
+  assert(batch.every((p) => Math.abs(p.x) < 4.5 && Math.abs(p.z) < 2.72));
+}
+const regions = new Set();
 const prawn = new T.Object3D();
 prawn.userData.feed = (time, walk) => assert(walk >= 0 && walk <= 1);
 for (let slot = 0; slot < 8; slot++) {
   const prev = new T.Vector3();
   for (let frame = 0; frame < 1800; frame++) {
-    forage(prawn, slot, frame / 30, trails);
+    forage(prawn, slot, frame / 30, trails, rand);
     const p = prawn.position;
     assert(Math.abs(p.x) < 4.6 && p.z < front - 0.06);
     if (slot === 1 || slot === 4) assert(p.y > -1.58 && p.y < -0.92);
-    else assert(Math.abs(p.y - floor(p.x, p.z) - 0.032) < 1e-6);
+    else {
+      assert(Math.abs(p.y - grazingHeight(p.x, p.z)) < 1e-6);
+      assert(p.y > floor(p.x, p.z) && p.z > -front + 0.06);
+      regions.add(Math.floor(p.z + front));
+    }
     if (frame) assert(prev.distanceTo(p) < 0.006);
     prev.copy(p);
   }
 }
+assert(regions.size >= 3);
 console.log("Shrimp leaf and substrate foraging paths passed");
 
 const { createWake } = await import("./wake.js");
@@ -356,3 +369,90 @@ for (let i = 0; i < mist.radius.count; i++)
     );
   }
 console.log("Diffuser particle size, pause, shutoff and restart passed");
+
+// Follow the same instances from the shoot tips through release and popping.
+{
+  const { garden } = await import("./garden.js");
+  const { waterline } = await import("./surface.js");
+  const bed = new T.Scene();
+  const pearls = garden(bed, floor, createWake(), { value: 1 });
+  const drops = bed.children.filter(
+    (o) => o.geometry.type === "SphereGeometry",
+  );
+  const matrix = new T.Matrix4();
+  let pops = 0,
+    climbs = 0;
+  const ripples = {
+    disturb(x, z, r, strength) {
+      assert(Math.abs(x) < 5 && Math.abs(z) < front);
+      assert(strength > 0 && r > 0);
+      pops++;
+    },
+  };
+  const previous = new Map();
+  assert.equal(drops.length, 2);
+  for (let frame = 0; frame <= 45 * 30; frame++) {
+    pearls(frame / 30, 1, ripples);
+    for (const group of drops) {
+      const last = previous.get(group) ?? [];
+      for (let i = 0; i < group.count; i++) {
+        group.getMatrixAt(i, matrix);
+        const y = matrix.elements[13];
+        assert(y < waterline);
+        if (y > last[i] + 0.001) climbs++;
+        last[i] = y;
+      }
+      previous.set(group, last);
+    }
+  }
+  assert(pops >= 90 && climbs > 1000);
+  const paused = drops.map((o) => o.instanceMatrix.array.slice());
+  pearls(45, 1, ripples);
+  drops.forEach((o, i) => assert.deepEqual(o.instanceMatrix.array, paused[i]));
+  console.log("Plant pearl ascent, surface impacts and pause passed", { pops });
+}
+
+// Repeated decoration changes must not accumulate plant offsets or mirrors.
+{
+  const { decoration, plants, equipment } = await import("./decor.js");
+  const { glassY } = await import("./substrate.js");
+  const tank = new T.Scene();
+  const items = {};
+  for (const decor of Object.keys({ ...plants, ...equipment })) {
+    const item =
+      decor === "Anubias"
+        ? new T.InstancedMesh(new T.BoxGeometry(), new T.MeshBasicMaterial(), 2)
+        : new T.Group();
+    item.userData.decor = decor;
+    tank.add(item);
+    items[decor] = item;
+  }
+  const rooted = items.Anubias;
+  Object.assign(rooted.userData, { rooted: true, onWood: 1, low: -2.65 });
+  items.wood.userData.low = -2.65;
+  rooted.setMatrixAt(0, new T.Matrix4().makeTranslation(0, -0.6, 0));
+  rooted.setMatrixAt(1, new T.Matrix4().makeTranslation(1, -2.2, 0));
+  const original = rooted.instanceMatrix.array.slice();
+  const toggle = decoration(tank);
+  for (const id of Object.keys(items)) {
+    toggle([id], false);
+    assert.equal(items[id].visible, false);
+    toggle([id], true);
+  }
+  for (let n = 0; n < 3; n++) {
+    toggle(["soil"], false);
+    assert.equal(floor(2, 1), glassY);
+    assert.equal(
+      tank.children.filter((o) => o.isReflector && o.visible).length,
+      1,
+    );
+    assert(Math.abs(items.wood.position.y - 2.65 - glassY) < 1e-6);
+    toggle(["wood"], false);
+    assert(Math.abs(rooted.instanceMatrix.array[13] - glassY + 0.012) < 1e-6);
+    toggle(["wood", "soil"], true);
+    assert.deepEqual(rooted.instanceMatrix.array, original);
+    assert.equal(tank.children.filter((o) => o.isReflector).length, 1);
+    assert(!tank.children.find((o) => o.isReflector).visible);
+  }
+  console.log("Decoration toggles, glass floor and plant restoration passed");
+}

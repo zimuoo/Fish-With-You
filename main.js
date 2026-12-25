@@ -1,3 +1,6 @@
+import { ornament } from "./ornament.js";
+import { decoration, present } from "./decor.js";
+import { aquariumLamp } from "./lamp.js";
 import { createAlgae } from "./algae.js";
 import { diffuser } from "./diffuser.js";
 import { depth, front } from "./dimensions.js";
@@ -66,7 +69,7 @@ light.shadow.mapSize.set(2048, 1536);
 light.shadow.normalBias = 0.006;
 light.shadow.bias = -0.00007;
 light.shadow.radius = 1.7;
-light.intensity = 3.9;
+light.intensity = 3.55;
 ambient.intensity = 0.64;
 const rim = new T.DirectionalLight(0xa9edff, 0.56);
 rim.position.set(2, 4, -4);
@@ -95,22 +98,25 @@ const glass = new T.MeshBasicMaterial({
   opacity: 0.34,
   depthWrite: false,
 });
+const tankHeight = 5.6;
 for (const z of [-front, front]) {
-  for (const x of [-5, 5]) box(0.025, 5.6, 0.025, glass, x, 0, z);
-  for (const y of [2.8, -2.8]) box(10, 0.025, 0.025, glass, 0, y, z);
+  for (const x of [-5, 5]) box(0.025, tankHeight, 0.025, glass, x, 0, z);
+  for (const y of [tankHeight / 2, -tankHeight / 2]) box(10, 0.025, 0.025, glass, 0, y, z);
 }
 for (const x of [-5, 5])
-  for (const y of [2.8, -2.8]) box(0.025, 0.025, depth, glass, x, y, 0);
+  for (const y of [tankHeight / 2, -tankHeight / 2]) box(0.025, 0.025, depth, glass, x, y, 0);
 const surface = waterSurface(scene);
-box(10, 5.3, 0.04, 0x345249, 0, -0.13, -front);
+const backWall = box(10, tankHeight, 0.04, 0x345249, 0, 0, -front);
 
 box(10.1, 0.13, depth + 0.1, 0x111719, 0, -2.89, 0);
-box(8, 0.09, 0.65, 0x354448, 0, 3.07, 0);
-const led = new T.MeshBasicMaterial({ color: 0xeaffff });
-box(7.9, 0.04, 0.64, led, 0, 3, 0);
-for (const x of [-3.8, 3.8]) box(0.05, 0.36, 0.05, 0x415556, x, 2.91, -0.25);
 const time = { value: 0 };
-const soil = substrate(scene, time);
+function decorGroup(id) {
+  const group = new T.Group();
+  group.userData.decor = id;
+  scene.add(group);
+  return group;
+}
+const soil = substrate(decorGroup("soil"), time);
 const transmission = { value: 1 };
 const loading = document.createElement("div");
 loading.setAttribute("role", "status");
@@ -125,9 +131,18 @@ const [
   { scene: snails },
   { scene: eaters },
   { scene: shrimp },
+  { scene: statue },
 ] = await Promise.all(
-  ["freshwater", "collection", "photo-fish", "snail", "eater", "shrimp"].map(
-    (id) => new GLTFLoader().loadAsync(import.meta.env.BASE_URL + id + ".glb"),
+  [
+    "freshwater",
+    "collection",
+    "photo-fish",
+    "snail",
+    "eater",
+    "shrimp",
+    "wukong",
+  ].map((id) =>
+    new GLTFLoader().loadAsync(import.meta.env.BASE_URL + id + ".glb"),
   ),
 ).catch((error) => {
   loading.textContent = "草缸模型加载失败，请刷新重试";
@@ -136,9 +151,9 @@ const [
 assets.add(extra, photos, snails, eaters, shrimp);
 loading.remove();
 const wake = createWake();
-const circulation = pump(scene);
-const co2 = diffuser(scene, transmission);
-aquascape(scene, assets, rand, floor, time, transmission, wake);
+const circulation = pump(decorGroup("pump"));
+const co2 = diffuser(decorGroup("co2"), transmission);
+const pearls = aquascape(scene, assets, rand, floor, time, transmission, wake);
 scene.traverse((o) => {
   if (o.isMesh && !o.material.transparent) {
     o.receiveShadow = true;
@@ -147,6 +162,7 @@ scene.traverse((o) => {
   }
 });
 seed = 439;
+const setLamp = aquariumLamp(scene);
 const algae = createAlgae(scene, transmission);
 const swimmers = new T.Group();
 scene.add(swimmers);
@@ -165,6 +181,8 @@ const animateFish = residents(
   wake,
   algae,
 );
+const monkey = ornament(swimmers, statue, soil);
+const changeDecor = decoration(scene);
 const portrait = portraits(scene, assets);
 let selected = -1;
 const air = bubbles(scene, floor, surface);
@@ -176,11 +194,12 @@ lamp.onclick = () => {
   night = !night;
 
   transmission.value = night ? 0.085 : 1;
-  light.intensity = night ? 0.82 : 3.9;
+  light.intensity = night ? 0.76 : 3.55;
 
   rim.intensity = night ? 0.21 : 0.56;
   light.color.set(night ? 0x65acff : 0xfffadb);
-  led.color.set(night ? 0x448aff : 0xeaffff);
+  setLamp(night);
+  tintWallpaper(night);
   lamp.textContent = night ? "灯光 · 月夜" : "灯光 · 日间";
 };
 window.addEventListener("pagehide", algae.save);
@@ -253,7 +272,8 @@ window.addEventListener("resize", () => (dirty = true));
 nav.addEventListener("click", () => (dirty = true));
 selectFish(-1);
 const sound = aquariumAudio();
-setupPanel(
+const tintWallpaper = setupPanel(
+  backWall,
   sound,
   (amount) => {
     if (!animateFish.feed(amount)) return false;
@@ -283,6 +303,18 @@ setupPanel(
     dirty = true;
   },
   algae,
+  changeDecor,
+  monkey,
+  () => {
+    selectFish(-1);
+    paused = false;
+    label();
+    monkey.fly();
+    controls.target.set(0, -0.85, 2.38);
+    camera.position.set(0, 0.02, 8.62);
+    controls.update();
+    dirty = true;
+  },
 );
 function updateGlassLight() {
   // Biofilm attenuates light entering through the glass, not the overhead LED.
@@ -295,14 +327,16 @@ renderer.setAnimationLoop((now) => {
   if (paused && !dirty) return;
   dirty = false;
   const t = time.value;
-  const flow = circulation.tick(t);
+  const flow = present("pump") ? circulation.tick(t) : 0;
   wake.circulate(flow, t);
   const stroke = animateFish(t);
+  monkey.tick(t);
   updateGlassLight();
   sound.update(flow, selected < 0 ? stroke : 0, paused);
   portrait(selected, t, camera.aspect);
-  air(t, selected < 0, flow);
-  co2.tick(t, flow);
+  pearls(t, flow, surface, selected < 0);
+  air(t, selected < 0 && present("soil"), flow);
+  if (present("co2")) co2.tick(t, flow);
   surface.update(t, flow, transmission.value);
   renderer.render(scene, camera);
 });

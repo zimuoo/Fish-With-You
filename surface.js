@@ -1,3 +1,4 @@
+import { lampHeight, halfEmitter, halfDepth } from "./lamp.js";
 import { front, depth } from "./dimensions.js";
 import * as T from "three";
 import { outlet } from "./pump.js";
@@ -34,11 +35,14 @@ export function waterSurface(scene) {
        float grazing=pow(1.-abs(dot(V,N)),4.);
        vec3 ray=reflect(-V,N);
        // Distance to the LED strip in reflection space.
-       vec3 hit=point+ray*(3.-point.y)/max(.015,ray.y);
-       float strip=step(.0,ray.y)*(1.-smoothstep(.19,.41,abs(hit.z)))*(1.-smoothstep(3.65,4.1,abs(hit.x)));
+       vec3 hit=point+ray*(${lampHeight}-point.y)/max(.015,ray.y);
+       vec2 margin=vec2(${halfEmitter},${halfDepth})-abs(hit.xz);
+       vec2 blur=clamp(fwidth(hit.xz),vec2(.035),vec2(.21));
+       vec2 mask=smoothstep(-blur,blur,margin);
+       float strip=step(.0,ray.y)*mask.x*mask.y*(.55+.45*grazing);
        float shine=clamp(length(N.xz)*2.7+N.z*1.1,0.,1.);
        float edge=1.-smoothstep(0.,.029,min(5.-abs(point.x),${front.toFixed(1)}-abs(point.z)));
-       float glint=clamp(.46*strip+.74*pow(shine,2.)+.4*edge,0.,1.);
+       float glint=clamp(.83*strip+.74*pow(shine,2.)+.4*edge,0.,1.);
        vec3 tint=mix(vec3(.025,.103,.116),vec3(.34,.70,.72),.25*grazing+.62*shine);
        tint=mix(tint,vec3(.83,.99,1.),glint);
        gl_FragColor=vec4(tint*mix(vec3(.09,.23,.65),vec3(1.),lightLevel),min(.92,.10+.16*grazing+.65*glint+.14*shine));

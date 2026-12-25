@@ -1,3 +1,4 @@
+import { leafSurface } from "./foliage.js";
 import { depthScale } from "./dimensions.js";
 import { garden } from "./garden.js";
 import { meadow } from "./meadow.js";
@@ -12,14 +13,36 @@ export function aquascape(
   transmission,
   wake,
 ) {
-  garden(scene, floor, wake, transmission);
+  const pearls = garden(scene, floor, wake, transmission, time);
   meadow(scene, floor, time, transmission, wake);
   const wood = assets.getObjectByName("Bogwood");
   wood.position.set(0, 0, 0);
   wood.material.bumpMap = wood.material.map;
-  wood.material.bumpScale = 0.009;
+  wood.material.bumpScale = 0.006;
+  // Mix a finer, warped sample into exposed fibres. Fade it out before
+  // the grooves become smaller than a pixel in the full-tank view.
+  wood.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      `
+      #include <map_fragment>
+      vec2 scale = vec2(3.71,2.31);
+      vec2 fibreUV = vMapUv*scale + vec2(.37,.13);
+      float closeUp = 1.-smoothstep(.004,.022,length(fwidth(fibreUV)));
+      float warp = texture2D(map,vMapUv*.72+.18).r;
+      fibreUV.y += .028*warp;
+      vec3 fibre = texture2D(map,fibreUV).rgb;
+      float fissure = 1.-smoothstep(.016,.052,fibre.r);
+      float weathering = smoothstep(.026,.119,warp);
+      diffuseColor.rgb *= 1.+closeUp*(.38*(fibre.r-.082)*4.-.42*fissure*weathering);
+      `,
+    );
+  };
   wood.material.map.anisotropy = 8;
+  wood.geometry.computeBoundingBox();
+  wood.userData = { decor: "wood", low: wood.geometry.boundingBox.min.y };
   moss(wood);
+  wood.children.at(-1).userData.decor = "moss";
   scene.add(wood);
   const species = [
     "Hydrocotyle",
@@ -35,7 +58,8 @@ export function aquascape(
       const source = assets.getObjectByName(name + v),
         mat = source.material;
       mat.side = T.DoubleSide;
-      mat.roughness = 0.56;
+      mat.roughness = 0.69;
+      if (mat.map) mat.map.anisotropy = 8;
       mat.onBeforeCompile = (s) => {
         s.uniforms.time = time;
         s.uniforms.transmission = transmission;
@@ -54,23 +78,17 @@ export function aquascape(
         wake.bend(s, ".265*smoothstep(0.,.62,position.y)");
         s.fragmentShader =
           "uniform float transmission; varying vec3 location;\n" +
-          s.fragmentShader
-            .replace(
-              "#include <color_fragment>",
-              `
+          s.fragmentShader.replace(
+            "#include <color_fragment>",
+            `
      #include <color_fragment>
      float lit=.85+.42*smoothstep(-1.7,.82,location.z)+.39*smoothstep(-1.,1.62,location.y);
      if(diffuseColor.g>diffuseColor.r){
-       diffuseColor.rgb=vec3(diffuseColor.r*1.15+diffuseColor.g*.18,diffuseColor.g*1.86,diffuseColor.b*.87)*lit;
+       diffuseColor.rgb=vec3(diffuseColor.r*1.15+diffuseColor.g*.18,diffuseColor.g*1.64,diffuseColor.b*.87)*lit;
      }else diffuseColor.rgb*=1.47*lit;
     `,
-            )
-            .replace(
-              "#include <emissivemap_fragment>",
-              `
-     totalEmissiveRadiance+=transmission*diffuseColor.rgb*(.24+.16*smoothstep(-.9,1.,location.z));
-    `,
-            );
+          );
+        leafSurface(s, "vec2(uv.x,2.*uv.y-1.)", "transmission");
         s.fragmentShader = s.fragmentShader.replace(
           "#include <opaque_fragment>",
           `
@@ -92,6 +110,12 @@ export function aquascape(
         side: T.DoubleSide,
       });
       plants.customDepthMaterial.onBeforeCompile = mat.onBeforeCompile;
+      plants.userData = {
+        decor: name,
+        rooted: true,
+        onWood: id === 2 ? 18 : 0,
+        low: wood.userData.low,
+      };
       scene.add(plants);
       for (let j = 0; j < plants.count; j++) {
         let x = rand() * 9.33 - 4.665,
@@ -153,6 +177,7 @@ export function aquascape(
       }
     }
   }
+  return pearls;
 }
 
 // Sample the light-facing bark itself so moss stays attached to the branch.
@@ -179,36 +204,46 @@ function moss(wood) {
         dz = 0.047 * Math.sin(a);
       const base = v.clone().addScaledVector(n, -0.007);
       const green = 0.16 + rnd() * 0.31;
-      for (let k = 0; k < 5; k++) {
-        const u = k / 5,
+      // Joined shoots with small alternating, tapered leaflets along the axis.
+      const curl = Math.sin(7 * a + base.x * 9);
+      for (let k = 0; k < 6; k++) {
+        const u = k / 6,
           sign = k % 2 ? 1 : -1;
-        const x = base.x + dx * u,
+        const x = base.x + dx * u + curl * dz * u * u * 0.32,
           y = base.y + h * u,
-          z = base.z + dz * u;
-        const tip = 0.016 * (1 - 0.56 * u);
+          z = base.z + dz * u - curl * dx * u * u * 0.32;
+        const ex = x + (dx + curl * dz * (2 * u + 1 / 6) * 0.32) / 6,
+          ey = y + h / 6,
+          ez = z + (dz - curl * dx * (2 * u + 1 / 6) * 0.32) / 6;
+        const spread = sign * (0.47 - 0.28 * u);
+        const tx = x + dx * 0.24 + dz * spread,
+          ty = y + h * (0.29 + 0.12 * u),
+          tz = z + dz * 0.24 - dx * spread;
+        const sx = dz * 0.058,
+          sz = -dx * 0.058;
         verts.push(
-          x - 0.005,
+          x - sx,
+          y,
+          z - sz,
+          x + sx,
+          y,
+          z + sz,
+          ex,
+          ey,
+          ez,
+          x,
           y,
           z,
-          x + 0.005,
-          y,
-          z + 0.004,
-          x + dx * 0.21 + tip * sign,
-          y + h * 0.36,
-          z + dz * 0.25 + tip,
+          ex + dz * spread * 0.31,
+          ey,
+          ez - dx * spread * 0.31,
+          tx,
+          ty,
+          tz,
         );
-        const c = green * (0.12 + 0.88 * u);
-        colors.push(
-          0.19 * c,
-          c,
-          0.052 * c,
-          0.19 * c,
-          c,
-          0.052 * c,
-          0.31 * c,
-          1.48 * c,
-          0.064 * c,
-        );
+        const c = green * (0.26 + 0.74 * u);
+        for (const f of [0.51, 0.52, 0.79, 0.65, 0.94, 1.42])
+          colors.push((0.16 + 0.11 * u) * c * f, c * f, 0.062 * c * f);
       }
     }
   }

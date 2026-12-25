@@ -1,87 +1,19 @@
-import { depthScale } from "./dimensions.js";
+import { shoot, bendBlade, leafSurface } from "./foliage.js";
+import { pumpCurrent } from "./pump.js";
+import { waterline } from "./surface.js";
+import { depthScale, front } from "./dimensions.js";
 import * as T from "three";
 
-// Stem height is normalised, so each cutting can follow the shape of a mound.
-function tuft(red) {
-  const points = [],
-    colors = [],
-    tri = [];
-  function vertex(x, y, z, light) {
-    points.push(x, y, z);
-    colors.push(
-      ...(red
-        ? [light, light * light, 0.86 * light]
-        : [light * light, light, 0.82 * light]),
-    );
-  }
-  const count = red ? 12 : 24,
-    shaft = red ? 0.009 : 0.004;
-  for (let i = 0; i <= count; i++) {
-    const t = i / count;
-    for (let a = 0; a < 3; a++) {
-      const angle = (a * 2 * Math.PI) / 3;
-      vertex(
-        shaft * Math.cos(angle),
-        t,
-        shaft * Math.sin(angle),
-        0.09 + 0.55 * t * t,
-      );
-      if (i) {
-        const k = points.length / 3 - 1,
-          next = a === 2 ? k - 2 : k + 1;
-        tri.push(k - 3, next - 3, k, k, next - 3, next);
-      }
-    }
-  }
-  for (let j = 0; j < count; j++) {
-    const t = (j + 0.3) / count;
-    const a = 2.4 * j + 0.16 * Math.sin(j);
-    const h = red ? 0.09 + 0.84 * t : 0.44 + 0.545 * t;
-    const length =
-      (red ? 0.38 : 0.254) *
-      (1.14 - 0.55 * t * t) *
-      (0.91 + 0.16 * Math.cos(j * 13));
-    const width = red ? 0.285 : 0.111;
-    const sections = red ? 8 : 4;
-    const base = points.length / 3;
-    for (let k = 0; k <= sections; k++) {
-      const u = k / sections;
-      for (let l = -1; l <= 1; l++) {
-        const v = l * Math.sin(Math.PI * u) ** 0.77 * width;
-        const bend = a + u * 0.27 * Math.sin(j * 24);
-        const x = length * (u * Math.cos(bend) - v * Math.sin(bend));
-        const z = length * (u * Math.sin(bend) + v * Math.cos(bend));
-        const y =
-          h +
-          (red ? 0.17 : 0.022) *
-            (u * (0.68 + t * 0.48) +
-              0.42 * Math.sin(Math.PI * u) +
-              0.46 * v * v +
-              0.32 * v * Math.cos(j));
-        const shade =
-          (0.12 + 0.68 * h ** 3 + 0.23 * u + 0.05 * Math.sin(18 * j)) *
-          (l === 0 ? 1.18 : 0.92);
-        vertex(x, y, z, shade);
-        const i = points.length / 3 - 1;
-        if (k && l > -1) tri.push(i - 4, i - 3, i, i - 4, i, i - 1);
-      }
-    }
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(points, 3));
-  g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-  g.setIndex(tri);
-  g.computeVertexNormals();
-  return g;
-}
-export function garden(scene, floor, wake, light) {
+export function garden(scene, floor, wake, light, time) {
+  const pearls = [];
+  const current = new T.Vector3();
   let seed = 371;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const dummy = new T.Object3D();
   for (const red of [false, true]) {
     const count = red ? 137 : 396;
     const plants = new T.InstancedMesh(
-      tuft(red),
+      shoot(red ? "red" : "green"),
       new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
       count,
     );
@@ -97,6 +29,8 @@ export function garden(scene, floor, wake, light) {
       }),
       red ? 16 : 74,
     );
+    bubbles.frustumCulled = false;
+    bubbles.instanceMatrix.setUsage(T.DynamicDrawUsage);
     for (let i = 0; i < count; i++) {
       const r = Math.sqrt(rand()),
         a = rand() * Math.PI * 2;
@@ -124,7 +58,7 @@ export function garden(scene, floor, wake, light) {
       plants.setMatrixAt(i, dummy.matrix);
       const color = red
         ? new T.Color(
-            0.55 + 0.41 * rand(),
+            0.59 + 0.4 * rand(),
             0.021 + 0.049 * rand(),
             0.037 + 0.052 * rand(),
           )
@@ -141,6 +75,22 @@ export function garden(scene, floor, wake, light) {
         dummy.scale.setScalar(0.009 + 0.017 * rand() ** 2);
         dummy.updateMatrix();
         bubbles.setMatrixAt(i, dummy.matrix);
+        // Stagger release without consuming the planting RNG.
+        const cycle = 13 + 23 * ((i * 0.618034 + 0.27) % 1);
+        pearls.push({
+          bubbles,
+          plants,
+          baseY: plants.instanceMatrix.array[i * 16 + 13],
+          originY: drop.y,
+          i,
+          drop,
+          position: drop.clone(),
+          flex: red ? 0.19 : 0.49,
+          radius: dummy.scale.x,
+          cycle,
+          rising: false,
+          age: cycle * ((i * 0.75487766 + (red ? 0.54 : 0.91)) % 1),
+        });
       }
     }
     // A pearl on a shoot tip receives the same world displacement as the tip.
@@ -155,6 +105,7 @@ export function garden(scene, floor, wake, light) {
    bedPoint=(instanceMatrix*vec4(position,1.)).xyz;
    `,
         );
+      bendBlade(s, time);
       wake.bend(s, flex + "*smoothstep(0.,1.,position.y)");
     }
     plants.material.onBeforeCompile = (s) => {
@@ -162,20 +113,14 @@ export function garden(scene, floor, wake, light) {
       s.uniforms.through = light;
       s.fragmentShader =
         "uniform float through;\n" +
-        s.fragmentShader
-          .replace(
-            "#include <emissivemap_fragment>",
-            `
-   totalEmissiveRadiance+=diffuseColor.rgb*through*.43;
-   `,
-          )
-          .replace(
-            "#include <opaque_fragment>",
-            `
+        s.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          `
    outgoingLight=1.-exp(-outgoingLight*1.25);
    #include <opaque_fragment>
    `,
-          );
+        );
+      leafSurface(s, "blade.xy", "through");
     };
     plants.customDepthMaterial = new T.MeshDepthMaterial({
       depthPacking: T.RGBADepthPacking,
@@ -183,16 +128,6 @@ export function garden(scene, floor, wake, light) {
     });
     plants.customDepthMaterial.onBeforeCompile = move;
     bubbles.material.onBeforeCompile = (s) => {
-      s.vertexShader =
-        "varying vec3 bedPoint;\n" +
-        s.vertexShader.replace(
-          "#include <begin_vertex>",
-          `
-   #include <begin_vertex>
-   bedPoint=instanceMatrix[3].xyz;
-   `,
-        );
-      wake.bend(s, flex);
       s.fragmentShader = s.fragmentShader.replace(
         "#include <opaque_fragment>",
         `
@@ -211,6 +146,63 @@ export function garden(scene, floor, wake, light) {
       const key = m.onBeforeCompile.toString() + flex;
       m.customProgramCacheKey = () => key;
     }
+    plants.userData = { decor: red ? "red" : "green", rooted: true };
+    bubbles.userData.decor = plants.userData.decor;
     scene.add(plants, bubbles);
   }
+
+  // Track attached pearls in the same wake field as the shoot. At release
+  // their last displaced position becomes the start of a free trajectory.
+  let last = 0;
+  return (t, flow, surface, visible = true) => {
+    const dt = T.MathUtils.clamp(t - last, 0, 0.08);
+    last = t;
+    dummy.rotation.set(0, 0, 0);
+    for (const pearl of pearls) {
+      const { bubbles, i, drop, position, flex, radius, cycle } = pearl;
+      if (!bubbles.visible) continue;
+      const matrix = pearl.plants.instanceMatrix.array;
+      const base = pearl.plants.userData.base;
+      const scale = base ? matrix[i * 16 + 5] / base[i * 16 + 5] : 1;
+      drop.y = matrix[i * 16 + 13] + (pearl.originY - pearl.baseY) * scale;
+      let size = radius;
+      if (!pearl.rising) {
+        pearl.age += dt * light.value;
+        position.copy(drop).addScaledVector(wake.sample(drop, current), flex);
+        size *= Math.sqrt(Math.min(1, pearl.age / cycle));
+        if (pearl.age >= cycle) {
+          pearl.rising = true;
+          pearl.age = 0;
+        }
+      } else {
+        pearl.age += dt;
+        pumpCurrent(position.x, position.y, position.z, current);
+        const phase = pearl.age * 5 + i;
+        position.x += dt * (flow * current.x + 0.062 * Math.sin(phase));
+        position.z += dt * (flow * current.z + 0.04 * Math.cos(phase * 0.82));
+        position.x = T.MathUtils.clamp(position.x, -4.95, 4.95);
+        position.z = T.MathUtils.clamp(position.z, 0.05 - front, front - 0.05);
+        position.y += dt * (0.38 + 18 * radius) * Math.min(1, pearl.age * 5);
+        size *= 1 + 0.08 * Math.min(1, pearl.age);
+        if (position.y + size >= waterline) {
+          if (visible)
+            surface.disturb(
+              position.x,
+              position.z,
+              0.055 + size,
+              0.008 + 0.46 * size,
+            );
+          size = 0;
+          position.copy(drop).addScaledVector(wake.sample(drop, current), flex);
+          pearl.rising = false;
+          pearl.age = 0;
+        }
+      }
+      dummy.position.copy(position);
+      dummy.scale.setScalar(Math.max(0.00001, size));
+      dummy.updateMatrix();
+      bubbles.setMatrixAt(i, dummy.matrix);
+      if (i === 0) bubbles.instanceMatrix.needsUpdate = true;
+    }
+  };
 }

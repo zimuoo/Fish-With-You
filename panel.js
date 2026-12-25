@@ -1,5 +1,11 @@
+import { wallpaperPanel } from "./wallpaper.js";
+import { plants, equipment, present } from "./decor.js";
 import {
   Settings,
+  Layers,
+  Crown,
+  Wallpaper,
+  Wind,
   X,
   Fish,
   SlidersHorizontal,
@@ -24,6 +30,7 @@ export function readStock() {
   }
 }
 export function setupPanel(
+  backWall,
   sound,
   feed,
   nav,
@@ -35,6 +42,9 @@ export function setupPanel(
   redraw,
   refresh,
   algae,
+  changeDecor,
+  monkey,
+  flyOnce,
 ) {
   const launch = document.createElement("button");
   launch.className = "stock";
@@ -50,6 +60,27 @@ export function setupPanel(
   <div class="pages">
   <div id="tank" class="page"><h3>观赏设置</h3><div class="controls"></div><h3>循环泵</h3><div class="pump" role="group" aria-label="循环泵流量"></div><div class="hint">流量会影响水面波纹、水草摆动和泵声。</div>
   <div class="gas"><strong>CO₂ 细化器</strong><button class="gas-view">细化器特写</button><button role="switch" aria-label="二氧化碳供气" class="gas-valve"></button></div></div>
+  <div id="decor" class="page" hidden>
+    <div class="decor-head"><h3>减装饰</h3><button class="restore">全部恢复</button></div>
+    <div class="hint">关闭即可移除，再次开启可放回原处。设置自动保存。</div>
+    <h4>造景与设备</h4><div class="decor-grid gear"></div>
+    <div class="hint" role="status" id="bed-note"></div>
+    <div class="decor-head"><h4>水草</h4><button class="all-plants"></button></div>
+    <div class="decor-grid flora"></div>
+  </div>
+  <div id="wallpaper" class="page" hidden>
+    <div class="decor-head"><h3>鱼缸壁纸</h3><button class="algae-switch" role="switch">降低后景草</button></div>
+    <div class="prints"></div>
+    <div class="hint" role="status"></div>
+  </div>
+  <div id="ornaments" class="page" hidden>
+    <h3>摆件</h3>
+    <div class="hero-card">
+      <div class="decor-head"><strong>齐天大圣</strong><button class="algae-switch" role="switch" aria-label="齐天大圣"></button></div>
+      <p>平时在缸底漫步、打坐，偶尔腾身巡游。</p>
+      <button class="fly-once">飞行一次</button>
+    </div>
+  </div>
   <div id="stock" class="page" hidden>
   <input type="search" placeholder="搜索鱼、虾、螺" aria-label="搜索鱼、虾、螺"><div class="filters"><button aria-pressed="true">全部鱼种</button><button aria-pressed="false">缸内已有</button></div>
   <section></section><p role="status">斑马鱼、天使鱼随机配色，点击鱼图看特写</p></div>
@@ -90,6 +121,9 @@ export function setupPanel(
   const pages = [
     ["tank", "环境", SlidersHorizontal],
     ["stock", "生物", Fish],
+    ["decor", "减装饰", Layers],
+    ["wallpaper", "鱼缸壁纸", Wallpaper],
+    ["ornaments", "摆件", Crown],
     ["meal", "喂食", Wheat],
     ["algae", "藻类", Sprout],
     ["sound", "声音", AudioLines],
@@ -110,7 +144,7 @@ export function setupPanel(
     return item;
   });
   menu[0].onclick();
-  const growth = find(".algae-switch");
+  const growth = find("#algae .algae-switch");
   const period = find("#period");
   period.value = algae.hours;
   function showPeriod() {
@@ -203,8 +237,8 @@ export function setupPanel(
     find(".portions").append(b);
     return b;
   });
-  find(".serve").prepend(createElement(Wheat));
-  find(".serve").onclick = () => {
+  find("#meal .serve").prepend(createElement(Wheat));
+  find("#meal .serve").onclick = () => {
     if (feed(amount)) dialog.close();
     else
       find("#meal .hint").textContent = "鱼粮还在下沉，请稍后再投或减少分量。";
@@ -240,6 +274,78 @@ export function setupPanel(
     pumpRow.append(button);
     return button;
   });
+
+  const statueSwitch = find("#ornaments [role=switch]");
+  function showStatue() {
+    statueSwitch.setAttribute("aria-checked", String(monkey.enabled));
+    statueSwitch.textContent = monkey.enabled ? "已放入" : "放入鱼缸";
+  }
+  showStatue();
+  statueSwitch.onclick = () => {
+    monkey.set(!monkey.enabled);
+    showStatue();
+    refresh();
+    redraw();
+  };
+  find(".fly-once").prepend(createElement(Wind));
+  find(".fly-once").onclick = () => {
+    monkey.set(true);
+    showStatue();
+    dialog.close();
+    flyOnce();
+  };
+  const toggles = new Map();
+  function paintDecor() {
+    for (const [id, button] of toggles) {
+      button.setAttribute("aria-checked", String(present(id)));
+      button.disabled = id === "moss" && !present("wood");
+      if (button.disabled) button.setAttribute("aria-checked", "false");
+    }
+    const any = Object.keys(plants).some(
+      (id) => present(id) && (id !== "moss" || present("wood")),
+    );
+    find(".all-plants").textContent = any ? "移除全部水草" : "恢复全部水草";
+    find("#bed-note").textContent = present("soil")
+      ? "移除水草泥后，缸底将露出反光玻璃。"
+      : "玻璃底已露出，倒影会随视角变化。";
+    speeds.forEach((b) => (b.disabled = !present("pump")));
+    valve.disabled = find(".gas-view").disabled = !present("co2");
+    if (!present("co2")) {
+      valve.textContent = "已移除";
+      valve.setAttribute("aria-checked", "false");
+    } else showGas();
+    find("#tank .hint").textContent = present("pump")
+      ? "流量会影响水面波纹、水草摆动和泵声。"
+      : "循环泵已移除，可在「减装饰」中恢复。";
+  }
+  function applyDecor(ids, on) {
+    changeDecor(ids, on);
+    paintDecor();
+    redraw();
+  }
+  for (const [group, items] of [
+    [".gear", equipment],
+    [".flora", plants],
+  ]) {
+    for (const [id, label] of Object.entries(items)) {
+      const btn = document.createElement("button");
+      btn.className = "algae-switch";
+      btn.setAttribute("role", "switch");
+      btn.textContent = label;
+      btn.onclick = () => applyDecor([id], !present(id));
+      toggles.set(id, btn);
+      find(group).append(btn);
+    }
+  }
+  find(".restore").onclick = () => applyDecor([...toggles.keys()], true);
+  find(".all-plants").onclick = () =>
+    applyDecor(
+      Object.keys(plants),
+      !Object.keys(plants).some(
+        (id) => present(id) && (id !== "moss" || present("wood")),
+      ),
+    );
+  paintDecor();
 
   document.body.append(dialog);
   nav.addEventListener("click", (e) => {
@@ -368,4 +474,5 @@ export function setupPanel(
     launch.setAttribute("aria-expanded", "false");
     launch.focus();
   };
+  return wallpaperPanel(find("#wallpaper"), backWall, redraw);
 }

@@ -2,7 +2,7 @@
 import bpy,numpy as np,random
 from pathlib import Path
 from mathutils import Vector as V
-from math import sin,cos,pi,exp
+from math import asin,sin,cos,pi,exp
 exec(Path(__file__).with_name('build.py').read_text().split('def pigment(')[0])
 def atlas(name):
     mat=material(name,(1,1,1),.72)
@@ -26,6 +26,19 @@ profiles={
 'Apple':[(390,600,600),(396,593,610),(417,583,631),(440,564,639),(471,553,651),(499,551,654),(527,557,653),(557,565,635),(587,575,615),(611,584,604),(630,585,604)],
 'Jade':[(391,865,865),(396,856,877),(416,847,893),(442,828,905),(471,814,916),(504,811,918),(533,815,913),(562,820,895),(595,829,869),(625,834,855),(642,835,854)]}
 eyes=[(462,670,6),(909,636,7),(716,159,14),(708,458,12),(702,737,12),(410,323,12),(420,600,11),(410,864,12)]
+# Polar pigment bands under the glossy cornea, shared across colour morphs.
+def iris(name,colour):
+    y,x=np.mgrid[-1:1:320j,-1:1:320j]
+    r=np.hypot(x,y)
+    a=np.arctan2(y,x)
+    grain=np.random.default_rng(47).normal(0,.04,r.shape)
+    fibres=.09*np.sin(97*a+3*r)+.07*np.sin(157*a-7*r)+grain
+    ring=np.clip((r-.59)*60,0,1)*np.clip((.99-r)*8,0,1)
+    gold=(.58+1.45*fibres+.09*np.cos(20*r)+.32*y)*ring
+    return material(name,(1,1,1),.21,gold[:,:,None]*colour+[.04,.038,.05])
+silver=iris('Silver iris',[.96,.9,.72])
+bronze=iris('Copper iris',[1,.76,.55])
+inside=material('Branchial lining',(.055,.007,.011),.65)
 for idx,(name,stations) in enumerate(profiles.items()):
     zebra=idx<2
     parent=bpy.data.objects.new('Photo'+name,None)
@@ -49,29 +62,73 @@ for idx,(name,stations) in enumerate(profiles.items()):
         d2=((x-ex)**2+(y-ey)**2)/er**2
         depth=scale*r*(.62 if zebra else .46)*cos(tau*v)
         depth*=1+.14*exp(-((q-.21)/.038)**2)
-        depth+=.009*exp(-d2*1.25)*cos(tau*v)
+        depth+=.003*exp(-d2*1.25)*cos(tau*v)
         depth*=1+.21*exp(-((q-.095)/.093)**2)
         depth+=.011*cos(tau*v)*sin(pi*min(1,u*6))**.63
         cap=min(1,(1-u)*40)
         # Keep eye and gill details away from the highly curved nose.
         tx=x+(3.6 if zebra else -1.5)*exp(-d2*.26)
         return (.325-.65*q,elevation*cap,depth*cap),tx/width,1-y/966
-    body=Surface();body.grid(100,48,section)
-    body.finish(name+'Skin',mat,parent)
+    trunk=snout(parent,section,mat,100,48,.012 if zebra else .016,True)
+    # Fit each socket to the same cross sections as the cheek.
+    eyeshell=Surface()
+    for side in (-1,1):
+        def ocular(r,t):
+            dx=r*cos(tau*t);dy=side*r*sin(tau*t)
+            x=ex-(3.6 if zebra else -1.5)+er*1.14*dx
+            y=ey-er*1.14*dy
+            lo,hi=0,1
+            for _ in range(16):
+                mid=(lo+hi)/2
+                if (curve(stations,mid)[0]-x)*(tail-head)<0:lo=mid
+                else:hi=mid
+            _,top,bot=curve(stations,mid)
+            v=asin(max(-.999,min(.999,(bot+top-2*y)/(bot-top))))/tau
+            (px,py,z),_,_=section(mid,v)
+            dome=er*scale*(.36*(1-r*r)+.032)
+            return (px,py,side*(z+dome)),.5+.5*dx,.5+.5*dy
+        eyeshell.grid(10,48,ocular)
+    eyeshell.finish(name+'Cornea',silver if zebra else bronze,parent)
     # Paired translucent propulsive fins. UV coordinates span rays and reach.
     for side in [-1,1]:
         def paddle(a,b):
             reach=(.112 if zebra else .155)*b*(.44+.56*sin(pi*a)**.52)
-            return (.178-.028*a-reach,-.009-.033*a-reach*(.18+.49*a),side*((.034 if zebra else .052)+reach*.66)),a,b
+            return (.178-.028*a-reach,-.009-.033*a-reach*(.18+.49*a),side*((.034 if zebra else .052)+reach*.66+.012*sin(pi*a)*sin(pi*b))),a,b
         flipper=Surface()
         flipper.grid(24,9,paddle)
         flipper.finish(name+'Paddle'+str(side),mat,parent)
-    mouth=Surface()
-    def lips(a,b):
-        t=2*a-1
-        return (.328-.026*t*t+.002*cos(b*tau),-.002+.005*t*t+.0028*sin(b*tau)*(1-t*t),t*(.024 if zebra else .032)),a,b
-    mouth.grid(28,10,lips)
-    mouth.finish(name+'Lip',mat,parent)
+    # Identical topology at rest and at full excursion for editable shape keys.
+    def breathing_mesh(label,material,key,patches):
+        poses=[]
+        for lift in (0,1):
+            mesh=Surface()
+            for n,m,fn in patches:
+                mesh.grid(n,m,lambda a,b:fn(a,b,lift))
+            poses.append(mesh)
+        obj=poses[0].finish(name+label,material,parent)
+        obj.shape_key_add(name='Basis')
+        target=obj.shape_key_add(name=key)
+        target.data.foreach_set('co',np.asarray(poses[1].xyz,np.float32).ravel())
+
+    # Sample the cheek directly, retaining its photographic UV coordinates.
+    # The posterior free edge overhangs a recessed branchial membrane.
+    def cover(side,lining):
+        def point(a,b,lift):
+            w=sin(pi*b)
+            u=(.261 if zebra else .296)+.023*b+.046*w-(1-a)*.062*w
+            v=(b-.55)*.29
+            (x,y,z),tx,ty=section(u,v)
+            gap=(.0015+.009*lift)*a*a*w
+            if lining:
+                z+=gap-.0005
+                x-=(.002+.0025*lift)*w
+            else:
+                z+=gap+.0035*w*sin(pi*a)+.00045
+            return (x,y,side*z),tx,ty
+        return point
+    for lining in (False,True):
+        breathing_mesh('GillSlit' if lining else 'Operculum',inside if lining else mat,
+                       'Exhale',[(14,32,cover(s,lining)) for s in (-1,1)])
     # Root and free-edge landmarks, sampled along fin rays; separate moving membranes.
     def fin(label,start,end,edge,side=0):
         def point(u,v):
@@ -88,7 +145,7 @@ for idx,(name,stations) in enumerate(profiles.items()):
             # Sink roots into each body, leaving the free margin movable.
             h*=.58+.42*v if label!='Tail' else 1
             if label=='Tail':q-=.052*(1-v)
-            return (.325-.65*q,h,side*(.042+.032*v)+.006*sin(27*u)*v),x/width,1-y/966
+            return (.325-.65*q,h,side*(.042+.032*v)+(.005*sin(27*u)+.0014*sin(14*tau*u))*v),x/width,1-y/966
         surf=Surface();surf.grid(46,12,point);surf.finish(name+label,mat,parent)
     if idx==1:
         fin('Tail',(665,518),(664,542),[(661,517),(627,477),(608,463),(617,504),(586,533),(625,539),(663,542)])

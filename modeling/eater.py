@@ -59,7 +59,8 @@ milk=np.clip((-y-.44)*2,0,1)*np.clip((x+.29)*6,0,1)*np.clip((.46-x)*10,0,1)
 base=blend(base,[1.,.89,.691],milk*(.79+.06*cloud(12,34)))
 gill=x-.293-.065*(y+1.)
 shade+=milk*(-.27*np.exp(-(gill/.004)**2)+.15*np.exp(-((gill+.008)/.006)**2))
-s.finish('EaterSkin',material('Marigold',(.91,.51,.04),.39,base*shade[...,None]),group)
+trunk=s.finish('EaterSkin',material('Marigold',(.91,.51,.04),.39,base*shade[...,None]),group)
+opercula(group,trunk,skin,0,.009,True)
 def oval(mesh,center,rad,d=12):
     mesh.grid(d,d*2,lambda a,b:((center[0]+rad[0]*sin(pi*a)*cos(tau*b),center[1]+rad[1]*cos(pi*a),center[2]-rad[2]*sin(pi*a)*sin(tau*b)),a,b))
 def tube(s,path,radius,n=16,m=6):
@@ -113,8 +114,7 @@ for obj,name,color,rough in [(eye,'Orbit',(.127,.044,.009),.43),(ring,'Iris',(.9
         obj.finish('Eater'+name,material(name,color,rough,np.array([1.,.87,.18])*reflect[...,None]),group)
     else:obj.finish('Eater'+name,material(name,color,rough),group)
 # Ventral mouth with an arched slit, muscular folds and a deformable pad
-lip=Surface()
-def mouth(u,v):
+def mouth(u,v,lift):
     a=tau*v
     # A transverse oral slit and a broad, uneven caudal pad under the jaw.
     r,y=curve([(0,.016),(.25,.014),(.42,.009),(.50,.003),(.58,.002),
@@ -124,10 +124,14 @@ def mouth(u,v):
     r*=1+.012*sin(7*a)+.009*cos(11*a+.3)+.005*sin(27*a)
     # Arch the opening and taper the two corners of the mouth.
     dx=.036*r*c*(.26+.74*r*r) + .005*(1-r*r)-.011*r*r*s*s
+    # Dilate the internal slit without peeling the sealing ring off the pane.
+    inner=max(0,1-(u/.39)**2)**2
+    dx+=lift*.0055*inner*c*min(1,r*5)
+    y+=lift*.003*inner
     dz=.055*r*s*(1-.124*c*r)
     y+=.00048*sin(28*a+1.24*sin(5*a)+.4*cos(7*a))*exp(-((u-.32)/.12)**2)
     return (.451+dx,max(0,y),dz),u,v
-lip.grid(74,148,mouth)
+
 v,u=np.mgrid[0:1:512j,0:1:512j]
 radial=np.cos(28*tau*v+.6*np.sin(5*tau*v)+.48*np.sin(16*u))
 c=blend(np.array([.106,.039,.022]),[.673,.257,.156],(u-.125)*12)
@@ -135,6 +139,6 @@ c=blend(c,[1.,.674,.478],(u-.207)*7)
 c=blend(c,[1.,.825,.618],(u-.386)*4)
 c=blend(c,[.965,.555,.23],(u-.654)*3.2)
 c*=(1+.046*radial*np.exp(-((u-.32)/.15)**2)-.15*np.exp(-((u-.397)/.04)**2)+.03*noise.normal(size=v.shape))[...,None]
-lip.finish('SuckerLip',material('Papillose lip',(.94,.44,.09),.36,c),group)
+inhaling_mesh(group,'SuckerLip',material('Papillose lip',(.94,.44,.09),.36,c),74,148,mouth)
 bpy.ops.wm.save_as_mainfile(filepath=str(root/'modeling'/'Eater.blend'),compress=True)
 bpy.ops.export_scene.gltf(filepath=str(root/'public'/'eater.glb'),export_format='GLB',export_yup=True,export_image_format='AUTO')

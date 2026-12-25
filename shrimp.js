@@ -1,4 +1,5 @@
-import { front } from "./dimensions.js";
+import { present } from "./decor.js";
+import { front, depthScale } from "./dimensions.js";
 import * as T from "three";
 import { species } from "./catalog.js";
 import { floor } from "./substrate.js";
@@ -169,14 +170,48 @@ export function shrimpModel(source, type) {
   return obj;
 }
 
-// Each shrimp keeps its own foraging patch and a separate clock.
-export function forage(obj, slot, t, trails) {
+// Allow shrimp to graze on the low carpet as well as bare soil. Feather
+// both margins so that the feet follow the change in height continuously.
+export function grazingHeight(x, z) {
+  const v = z / depthScale - 0.074 * Math.sin(4 * x);
+  const cover =
+    Number(present("carpet")) *
+    T.MathUtils.smoothstep(v, -0.04, 0.29) *
+    (1 - T.MathUtils.smoothstep(v, 1.25, 1.51));
+  const crown =
+    0.158 +
+    0.047 * Math.sin(3 * x + z) +
+    0.033 * Math.cos(5 * z - 1.83 * x) +
+    0.085 * (1.7 - z / depthScale);
+  return floor(x, z) + 0.032 + cover * crown;
+}
+
+const limitX = 4.48,
+  limitZ = front - 0.29;
+// Deal one random depth band per bottom dweller before reusing a band.
+// Only the spawn is stratified. Every later destination spans the full bed.
+export function shrimpSpawns(random = Math.random) {
+  const bands = [];
+  return () => {
+    if (!bands.length) bands.push(0, 1, 2, 3);
+    const [band] = bands.splice(Math.floor(random() * bands.length), 1);
+    return {
+      x: limitX * (2 * random() - 1),
+      z: limitZ * ((band + random()) / 2 - 1),
+    };
+  };
+}
+function choosePatch(random) {
+  return { x: limitX * (2 * random() - 1), z: limitZ * (2 * random() - 1) };
+}
+
+export function forage(obj, slot, t, trails, random = Math.random) {
   const phase = t * (0.22 + 0.012 * (slot % 5)) + slot * 2.47;
   const swing = Math.sin(phase);
   const direction = Math.tanh(5 * Math.cos(phase));
-  const walk = Math.abs(Math.cos(phase)) * (0.6 + 0.4 * Math.cos(t * 2 + slot));
+  let walk = Math.abs(Math.cos(phase)) * (0.6 + 0.4 * Math.cos(t * 2 + slot));
   const turn = Math.PI * 0.5 * (1 - direction);
-  if (slot === 1 || slot === 4) {
+  if ((slot === 1 || slot === 4) && trails[0].leaf.visible) {
     const { p, f, n, b } = trails[slot === 1 ? 1 : 0].frame(
       0.691 + 0.12 * swing,
     );
@@ -184,12 +219,47 @@ export function forage(obj, slot, t, trails) {
     obj.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(f, n, b));
     obj.rotateY(turn);
   } else {
-    const x = (((slot * 7 + 4) % 17) - 8) * 0.435 + 0.21 * swing;
-    const z = front - 0.43 + (0.24 * ((slot * 3) % 5)) / 4;
-    const h = floor(x, z);
-    const slope = (floor(x + 0.068, z) - floor(x - 0.068, z)) / 0.136;
-    obj.position.set(x, h + 0.032, z);
-    obj.rotation.set(0, turn, Math.atan(slope), "ZXY");
+    let path = obj.userData.forage;
+    if (!path || path.slot !== slot) {
+      path = obj.userData.forage = {
+        slot,
+        ...(obj.userData.spawn ?? choosePatch(random)),
+        last: t,
+        heading: random() * Math.PI * 2,
+        until: t,
+      };
+    }
+    const dt = T.MathUtils.clamp(t - path.last, 0, 0.06);
+    path.last = t;
+    if (!path.goal && t >= path.until) {
+      path.goal = choosePatch(random);
+      path.speed = 0.051 + 0.042 * random();
+    }
+    walk = 0;
+    if (path.goal) {
+      const dx = path.goal.x - path.x,
+        dz = path.goal.z - path.z;
+      const angle = Math.atan2(dz, dx) - path.heading;
+      const error = Math.atan2(Math.sin(angle), Math.cos(angle));
+      path.heading += T.MathUtils.clamp(error, -dt * 1.7, dt * 1.7);
+      const dist = Math.hypot(dx, dz);
+      walk =
+        (0.6 + 0.4 * Math.sin(phase * 6)) * Math.max(0, Math.cos(error)) ** 4;
+      const step = Math.min(dist, dt * path.speed * walk);
+      path.x += step * Math.cos(path.heading);
+      path.z += step * Math.sin(path.heading);
+      if (dist < 0.045 || t >= path.until + 14 + (slot % 9)) {
+        path.goal = null;
+        path.until = t + 1 + random() * 4;
+      }
+    }
+    const { x, z, heading } = path;
+    const dx = 0.068 * Math.cos(heading),
+      dz = 0.068 * Math.sin(heading);
+    const slope =
+      (grazingHeight(x + dx, z + dz) - grazingHeight(x - dx, z - dz)) / 0.136;
+    obj.position.set(x, grazingHeight(x, z), z);
+    obj.rotation.set(0, -heading, Math.atan(slope), "YXZ");
   }
   obj.userData.feed(t + 1.78 * slot, walk);
 }

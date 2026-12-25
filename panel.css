@@ -359,7 +359,7 @@ dialog .pump button[aria-pressed="true"]:hover {
   padding-right: 12px;
 }
 .workspace aside button,
-.serve,
+:is(.serve, .fly-once),
 .mute {
   display: flex;
   align-items: center;
@@ -380,7 +380,7 @@ dialog .pump button[aria-pressed="true"]:hover {
   stroke-width: 1.8;
 }
 .workspace aside [aria-pressed="true"],
-dialog .serve {
+dialog :is(.serve, .fly-once) {
   background: linear-gradient(152deg, #e0ffff, #87e3df);
   color: #082832;
   box-shadow: var(--edge);
@@ -560,7 +560,7 @@ dialog .serve {
   font-size: 12px;
   opacity: 0.83;
 }
-dialog .serve {
+dialog :is(.serve, .fly-once) {
   font-size: 15px;
   font-weight: 600;
   height: 48px;
@@ -767,4 +767,124 @@ dialog .serve {
   font-size: 12px;
   font-weight: 400;
   color: #d6e8ec;
+}
+.workspace aside {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.decor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.decor-head button {
+  font-size: 13px;
+  color: #a6f5ea;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+.decor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+.decor-grid button.algae-switch {
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 8px 12px;
+  font-size: 14px;
+  border-radius: 14px;
+  box-shadow: var(--edge);
+  background: var(--glass);
+}
+.decor-grid button::after {
+  flex: none;
+  transform: scale(0.85);
+  transform-origin: right;
+}
+#decor .hint {
+  margin: 10px 0;
+}
+#decor h4 {
+  margin: 12px 0;
+}
+#decor button:disabled,
+#tank button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+.hero-card {
+  padding: 18px;
+  border-radius: 21px;
+  background: linear-gradient(128deg, #d7954226, #82222422), var(--glass);
+  box-shadow: var(--edge);
+}
+.hero-card strong {
+  font-size: 19px;
+  color: #ffe3ac;
+  letter-spacing: 0.08em;
+}
+.hero-card p {
+  font-size: 14px;
+  color: #e0e7ec;
+  line-height: 1.6;
+}
+.hero-card :is(.serve, .fly-once) {
+  width: 100%;
+  margin: 12px 0 0;
+}
+.hero-card .algae-switch {
+  font-size: 13px;
+  min-height: 42px;
+}
+
+.workspace aside [aria-controls="wallpaper"] {
+  padding-inline: 0;
+  gap: 5px;
+  white-space: nowrap;
+}
+.prints {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 3px;
+}
+.prints button {
+  overflow: hidden;
+  padding: 0;
+  border-radius: 15px;
+  background: #10283166;
+  box-shadow: inset 0 0 0 1px #ffffff28;
+  text-align: left;
+}
+.prints button:first-child {
+  grid-column: 1/-1;
+}
+.prints img {
+  width: 100%;
+  aspect-ratio: 2.3;
+  display: block;
+  object-fit: cover;
+}
+.prints button:first-child img {
+  aspect-ratio: 5;
+}
+.prints span {
+  display: block;
+  padding: 9px 10px;
+  font-size: 14px;
+}
+.prints [aria-pressed=true] {
+  box-shadow: 0 0 0 2px #95eee6;
+  color: #bafff6;
+}
+.prints [aria-pressed=true] span::after {
+  content: "✓";
+  float: right;
+}
+@media(max-width:555px){
+  .workspace aside [aria-controls="wallpaper"] {font-size:11px}
+  .prints {gap:9px}
+  .prints span {padding:9px 5px;font-size:12px}
 }
