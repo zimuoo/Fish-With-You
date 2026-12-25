@@ -1,3 +1,5 @@
+import { arowana } from "./arowana.js";
+import { cruiseArowana } from "./arowana-swim.js";
 import { breathe } from "./breathing.js";
 import { front } from "./dimensions.js";
 import { feeding } from "./feeding.js";
@@ -6,7 +8,7 @@ import { macroLeaf, isGrazer, grazerModel } from "./grazers.js";
 import { illuminate } from "./fish-light.js";
 import { spine } from "./spine.js";
 import { photoMaterial, photoName } from "./photo.js";
-import { species, order } from "./catalog.js";
+import { species, order, dragonColors, dragonColor } from "./catalog.js";
 import * as T from "three";
 const { sin, cos, atan2, PI } = Math;
 const wrap = (x) => atan2(sin(x), cos(x));
@@ -37,6 +39,7 @@ function smoothSeam(geometry) {
   smoothed.add(geometry);
 }
 export function specimen(model, state) {
+  if (species[state.type][0] === "Arowana") return arowana(state);
   if (isGrazer(state.type)) return grazerModel(model, state.type);
   const group = model.clone();
   const record = species[state.type];
@@ -224,6 +227,7 @@ export function school(
   // Draw without replacement within each group. Keep swimming randomness independent.
   const bags = species.map(() => []);
   const next = species.map(() => 0);
+  const colors = [];
   function choose(type) {
     const options = varieties[type] ?? [type];
     const bag = bags[type];
@@ -236,10 +240,20 @@ export function school(
       index < 0 ? Math.floor(Math.random() * bag.length) : index,
       1,
     );
-    const variant =
+    let variant =
       Number.isFinite(old?.variant) && Math.abs(old.variant) <= 1
         ? old.variant
         : Math.random() * 2 - 1;
+    if (species[type][0] === "Arowana") {
+      if (!colors.length) colors.push(...dragonColors.keys());
+      if (Number.isFinite(old?.variant) && Math.abs(old.variant) <= 1) {
+        const slot = colors.indexOf(dragonColor(variant));
+        if (slot >= 0) colors.splice(slot, 1);
+      } else {
+        const [color] = colors.splice(Math.floor(Math.random() * colors.length), 1);
+        variant = (2 * color + 1) / dragonColors.length - 1;
+      }
+    }
     return { appearance, variant };
   }
 
@@ -298,6 +312,7 @@ export function school(
       }
       s.yaw = s.p.x < 0 ? 0 : PI;
     }
+    if (record[0] === "Arowana") s.p.y = 1.4 + rand() * 0.4;
     scene.add(s.model);
     fishes.push(s);
   }
@@ -321,7 +336,7 @@ export function school(
     if (t >= nextRise && scene.visible && !food.count()) {
       const swimmer = fishes
         .filter(
-          (s) => (s.type === 1 || s.type >= 28) && !(s.riseUntil > t - 15),
+          (s) => (s.type === 1 || species[s.type][4] === "Danio") && !(s.riseUntil > t - 15),
         )
         .sort((a, b) => b.p.y - a.p.y)[0];
       if (swimmer) {
@@ -331,6 +346,11 @@ export function school(
     }
     for (const s of fishes) {
       const { type, p, phase, goal, model, base } = s;
+      if (model.name === "Arowana") {
+        cruiseArowana(s, t, dt, fishes, surface, food.targets.get(s)?.p);
+        breathe(model, s.motion.value.w);
+        continue;
+      }
       const angel = species[type][3] <= 0.5;
       if (t >= s.next) {
         const side = p.x > 2.1 ? -1 : p.x < -2.1 ? 1 : Math.sign(cos(s.yaw));
@@ -515,7 +535,7 @@ export function school(
   });
 }
 
-export function portraits(scene, assets) {
+export function portraits(scene, assets, stock) {
   const motion = { value: new T.Vector4() };
   const models = order.map((type) => {
     const name = species[type][0];
@@ -545,6 +565,11 @@ export function portraits(scene, assets) {
     if (index !== previous) {
       started = time;
       previous = index;
+      const tint = models[index]?.userData.dragonTint;
+      if (tint) {
+        const look = stock?.snapshot().looks[order[index]].at(-1);
+        tint.value = dragonColor(look?.variant);
+      }
     }
     const t = time - started;
     const type = order[index];
@@ -584,6 +609,19 @@ export function portraits(scene, assets) {
           );
         }
         o.userData.feed(t);
+        return;
+      }
+      if (o.name === "Arowana") {
+        const phase = 0.37 * t;
+        const turn = Math.sin(phase);
+        const yaw = -PI * 0.5 * (1 - Math.tanh(1.32 * cos(phase)) / Math.tanh(1.32));
+        const bank = 0.89 * turn / Math.cosh(1.32 * cos(phase)) ** 2;
+        o.scale.setScalar(scale);
+        o.position.set(-center.x * scale * cos(yaw) + 0.23 * turn,
+          -center.y * scale + 0.05 * sin(2 * phase), 1.09);
+        o.rotation.set(bank * 0.12, yaw, 0.035 * cos(2 * phase), "YXZ");
+        motion.value.set(4.1*t + .35*sin(t), .16+.052*cos(t)+.06*Math.abs(bank), bank*.78, 4*t);
+        breathe(o, 4*t);
         return;
       }
       const fast = species[type][3] > 0.68;

@@ -21,7 +21,7 @@ import {
   Maximize2,
   createElement,
 } from "lucide";
-import { species, order, initialShrimp } from "./catalog.js";
+import { species, order, initialShrimp, dragonColors, dragonColor } from "./catalog.js";
 import "./panel.css";
 const key = "aquarium.stock.1";
 export function readStock() {
@@ -142,7 +142,7 @@ export function setupPanel(
   </div>
   <div id="stock" class="page" hidden>
   <input type="search" placeholder="搜索鱼、虾、螺" aria-label="搜索鱼、虾、螺"><div class="filters"><button aria-pressed="true">全部鱼种</button><button aria-pressed="false">缸内已有</button></div>
-  <section></section><p role="status">斑马鱼、天使鱼随机配色，点击鱼图看特写</p></div>
+  <section></section><p role="status">龙鱼、斑马鱼、天使鱼随机配色，点击鱼图看特写</p></div>
   <div id="meal" class="page" hidden>
   <h3>投喂鱼群</h3>
   <div class="shoal" aria-hidden="true">${["Neon", "Danio", "Neon"].map((id) => `<img alt="" src="${import.meta.env.BASE_URL}fish/${id}.webp">`).join("")}</div>
@@ -413,30 +413,21 @@ export function setupPanel(
 
   const list = dialog.querySelector("section"),
     query = dialog.querySelector("input"),
-    status = dialog.querySelector("p");
+    status = dialog.querySelector("#stock p[role=status]");
   const tabs = [...dialog.querySelectorAll(".filters button")];
   let stocked = false;
-  const limit = 60;
   try {
     const saved = readStock()?.counts;
     if (Array.isArray(saved) && [22, 31].includes(saved.length)) {
       while (saved.length < 31) saved.push(0);
-      const room = Math.max(0, limit - saved.reduce((a, b) => a + b, 0));
-      saved.push(Math.min(2, Math.max(0, room - 1)), Math.min(1, room));
+      saved.push(2, 1);
     }
-    if (Array.isArray(saved) && saved.length === 33) {
-      let room = limit - saved.reduce((a, b) => a + b, 0);
-      for (const n of initialShrimp) {
-        const count = Math.max(0, Math.min(n, room));
-        saved.push(count);
-        room -= count;
-      }
-    }
+    if (Array.isArray(saved) && saved.length === 33) saved.push(...initialShrimp);
+    if (Array.isArray(saved) && saved.length === 37) saved.push(0);
     if (
       saved?.length === species.length &&
       Array.isArray(saved) &&
-      saved.every((n) => Number.isInteger(n) && n >= 0) &&
-      saved.reduce((a, b) => a + b, 0) <= limit
+      saved.every((n) => Number.isSafeInteger(n) && n >= 0)
     ) {
       school.counts().forEach((n, i) => {
         for (let j = n; j < saved[i]; j++) school.add(i);
@@ -463,7 +454,6 @@ export function setupPanel(
         (!counts[i] && stocked) || !species[i][1].includes(query.value.trim());
       row.querySelector("output").textContent = counts[i];
       row.querySelector(".minus").disabled = !counts[i];
-      row.querySelector(".plus").disabled = total >= limit;
     }
     if (focus?.closest("article")?.hidden) tabs[1].focus();
     else if (focus?.disabled)
@@ -472,8 +462,6 @@ export function setupPanel(
       "empty",
       !list.querySelector("article:not([hidden])"),
     );
-    if (total >= limit)
-      status.textContent = "已达 60 只显示上限，请先移除部分鱼";
   }
   function change(i, delta) {
     if (delta > 0) school.add(i);
@@ -486,7 +474,10 @@ export function setupPanel(
         : " 1 条") +
       species[i][1];
     try {
-      localStorage.setItem(key, JSON.stringify(school.snapshot()));
+      const stock = school.snapshot();
+      if (delta > 0 && species[i][0] === "Arowana")
+        status.textContent += " · " + dragonColors[dragonColor(stock.looks[i].at(-1).variant)];
+      localStorage.setItem(key, JSON.stringify(stock));
     } catch {
       status.textContent += "，仅本次有效";
     }
@@ -496,7 +487,7 @@ export function setupPanel(
     const [id, name] = species[i];
     const row = document.createElement("article");
     row.dataset.id = i;
-    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${id}.webp" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
+    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${id}.${id === "Arowana" ? "png" : "webp"}" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
     row.querySelector(".preview").onclick = () => {
       dialog.close();
       selectFish(index);

@@ -1,3 +1,4 @@
+import { arowana } from "./arowana.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { breathe } from "./breathing.js";
@@ -42,6 +43,20 @@ for (const file of ["freshwater", "collection", "eater", "photo-fish"]) {
 let count = 0;
 for (const [type, [name, , , speed]] of species.entries()) {
   if (!speed && name !== "Eater") continue;
+  if (name === "Arowana") {
+    const model = arowana({}, {});
+    const skin = model.getObjectByName("ArowanaSkin");
+    for (const [phase, key, axis] of [[1.48, "Inhale", "y"], [3.67, "Exhale", "z"]]) {
+      breathe(model, phase);
+      const index = skin.morphTargetDictionary[key];
+      assert(skin.morphTargetInfluences[index] > .95);
+      const attr = skin.geometry.morphAttributes.position[index];
+      const values = Array.from({length: attr.count}, (_, i) => axis === "y" ? attr.getY(i) : attr.getZ(i));
+      assert(Math.min(...values) < -.002 && Math.max(...values) > .002);
+    }
+    count++;
+    continue;
+  }
   const id = photoName(type) ?? name;
   const { parts, accessors, floats } = fish.get(id);
   for (const suffix of ["Operculum", "GillSlit"]) {

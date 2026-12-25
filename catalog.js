@@ -37,6 +37,13 @@ export const species = [
   ["FireRed", "极火虾", 0.231, 0, "Shrimp", 0xe52011],
   ["Sunkist", "香吉士虾", 0.212, 0, "Shrimp", 0xff8d18],
   ["Rili", "红琉璃虾", 0.225, 0, "Shrimp", 0xd71310],
+  ["Arowana", "金龙鱼", 2.1, 0.65],
 ];
+export const dragonColors = ["蓝底金", "过背金", "辣椒红", "白金银", "翡翠青"];
+export const dragonColor = (v = -1) =>
+  Math.min(
+    dragonColors.length - 1,
+    Math.floor(((v + 1) * dragonColors.length) / 2),
+  );
 export const initialShrimp = [2, 2, 1, 1];
 export const order = [2, 1, 0, ...species.slice(3).map((_, i) => i + 3)];

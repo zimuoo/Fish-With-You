@@ -184,7 +184,7 @@ const animateFish = residents(
 );
 const monkey = ornament(swimmers, statue, soil);
 const changeDecor = decoration(scene);
-const portrait = portraits(scene, assets);
+const portrait = portraits(scene, assets, animateFish);
 let selected = -1;
 const air = bubbles(scene, floor, surface);
 const nav = document.querySelector("nav"),

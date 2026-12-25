@@ -16,7 +16,7 @@ Freshwater.blend 是 Blender 5.0 的可编辑模型库，包含三种鱼、六�
 
 collection.py 从 build.py 共用网格与材质函数，运行后生成 Collection.blend 和 public/collection.glb，覆盖对应文件。调整 Blender 源文件时保留各组名称，catalog.js 中名称顺序关联本地存储的数量。启动开发服务后用 node modeling/thumbs.cjs 重新渲染面板缩略图。用 node tests/browser/stock-check.cjs 检查增减、搜索、刷新、特写、手机视口与键盘关闭。
 
-正面视角直接使用 WebGL 抗锯齿渲染，optics.js 控制底泥气泡。管理面板上限为 60 条，数量保存在浏览器当前来源的 localStorage 中。
+正面视角直接使用 WebGL 抗锯齿渲染，optics.js 控制底泥气泡。管理面板不设固定数量上限，生物数量增加会影响渲染性能。数量保存在浏览器当前来源的 localStorage 中。
 
 ## 照片鱼体
 
