@@ -1,3 +1,4 @@
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import { wallpaperPanel } from "./wallpaper.js";
 import { plants, equipment, present } from "./decor.js";
 import {
@@ -16,6 +17,8 @@ import {
   VolumeX,
   Waves,
   Fan,
+  Minus,
+  Maximize2,
   createElement,
 } from "lucide";
 import { species, order, initialShrimp } from "./catalog.js";
@@ -46,12 +49,68 @@ export function setupPanel(
   monkey,
   flyOnce,
 ) {
+  const dock = document.createElement("div");
+  dock.className = "stock-dock";
   const launch = document.createElement("button");
   launch.className = "stock";
   launch.setAttribute("aria-label", "鱼缸设置");
   launch.append(createElement(Settings));
   launch.setAttribute("aria-haspopup", "dialog");
-  document.body.append(launch);
+  dock.append(launch);
+  if (isTauri() && /Windows/i.test(navigator.userAgent)) {
+    const minBtn = document.createElement("button");
+    minBtn.className = "stock win-ctrl";
+    minBtn.setAttribute("aria-label", "最小化");
+    minBtn.append(createElement(Minus));
+    minBtn.onclick = () => invoke("window_minimize");
+    const fullBtn = document.createElement("button");
+    fullBtn.className = "stock win-ctrl";
+    fullBtn.setAttribute("aria-label", "全屏切换");
+    fullBtn.append(createElement(Maximize2));
+    fullBtn.onclick = () => invoke("toggle_fullscreen");
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "stock win-ctrl win-close";
+    closeBtn.setAttribute("aria-label", "关闭窗口");
+    closeBtn.append(createElement(X));
+    closeBtn.onclick = () => invoke("window_close");
+    dock.append(minBtn, fullBtn, closeBtn);
+  }
+  document.body.append(dock);
+  const IDLE_HIDE_MS = 10_000;
+  let hideTimer = 0;
+  let dockHovered = false;
+  const clearHideTimer = () => {
+    clearTimeout(hideTimer);
+    hideTimer = 0;
+  };
+  const scheduleHide = () => {
+    clearHideTimer();
+    if (dockHovered || dialog.open || launch.matches(":focus-visible")) return;
+    hideTimer = setTimeout(() => {
+      dock.classList.add("collapsed");
+    }, IDLE_HIDE_MS);
+  };
+  const revealDock = (autoHide = true) => {
+    dock.classList.remove("collapsed");
+    if (autoHide) scheduleHide();
+    else clearHideTimer();
+  };
+  dock.addEventListener("pointerenter", (e) => {
+    if (e.buttons !== 0) return;
+    dockHovered = true;
+    revealDock(false);
+  });
+  dock.addEventListener("pointerleave", () => {
+    dockHovered = false;
+    scheduleHide();
+  });
+  dock.addEventListener("pointerdown", () => {
+    if (dock.classList.contains("collapsed")) revealDock(true);
+  });
+  launch.addEventListener("focus", () => {
+    if (launch.matches(":focus-visible")) revealDock(false);
+  });
+  launch.addEventListener("blur", () => scheduleHide());
   const dialog = document.createElement("dialog");
   dialog.setAttribute("aria-labelledby", "stockTitle");
   const find = (selector) => dialog.querySelector(selector);
@@ -61,7 +120,7 @@ export function setupPanel(
   <div id="tank" class="page"><h3>观赏设置</h3><div class="controls"></div><h3>循环泵</h3><div class="pump" role="group" aria-label="循环泵流量"></div><div class="hint">流量会影响水面波纹、水草摆动和泵声。</div>
   <div class="gas"><strong>CO₂ 细化器</strong><button class="gas-view">细化器特写</button><button role="switch" aria-label="二氧化碳供气" class="gas-valve"></button></div></div>
   <div id="decor" class="page" hidden>
-    <div class="decor-head"><h3>减装饰</h3><button class="restore">全部恢复</button></div>
+    <div class="decor-head"><h3>装饰</h3><button class="restore">全部恢复</button></div>
     <div class="hint">关闭即可移除，再次开启可放回原处。设置自动保存。</div>
     <h4>造景与设备</h4><div class="decor-grid gear"></div>
     <div class="hint" role="status" id="bed-note"></div>
@@ -69,7 +128,7 @@ export function setupPanel(
     <div class="decor-grid flora"></div>
   </div>
   <div id="wallpaper" class="page" hidden>
-    <div class="decor-head"><h3>鱼缸壁纸</h3><button class="algae-switch" role="switch">降低后景草</button></div>
+    <div class="decor-head"><h3>壁纸</h3><button class="algae-switch" role="switch">降低后景草</button></div>
     <div class="prints"></div>
     <div class="hint" role="status"></div>
   </div>
@@ -77,7 +136,7 @@ export function setupPanel(
     <h3>摆件</h3>
     <div class="hero-card">
       <div class="decor-head"><strong>齐天大圣</strong><button class="algae-switch" role="switch" aria-label="齐天大圣"></button></div>
-      <p>平时在缸底漫步、打坐，偶尔腾身巡游。</p>
+      <p>在缸底漫步，跃上莲花台打坐，偶尔腾身巡游。</p>
       <button class="fly-once">飞行一次</button>
     </div>
   </div>
@@ -121,8 +180,8 @@ export function setupPanel(
   const pages = [
     ["tank", "环境", SlidersHorizontal],
     ["stock", "生物", Fish],
-    ["decor", "减装饰", Layers],
-    ["wallpaper", "鱼缸壁纸", Wallpaper],
+    ["decor", "装饰", Layers],
+    ["wallpaper", "壁纸", Wallpaper],
     ["ornaments", "摆件", Crown],
     ["meal", "喂食", Wheat],
     ["algae", "藻类", Sprout],
@@ -316,7 +375,7 @@ export function setupPanel(
     } else showGas();
     find("#tank .hint").textContent = present("pump")
       ? "流量会影响水面波纹、水草摆动和泵声。"
-      : "循环泵已移除，可在「减装饰」中恢复。";
+      : "循环泵已移除，可在「装饰」中恢复。";
   }
   function applyDecor(ids, on) {
     changeDecor(ids, on);
@@ -464,6 +523,8 @@ export function setupPanel(
       dialog.close();
   };
   launch.onclick = () => {
+    clearHideTimer();
+    dock.classList.remove("collapsed");
     menu[0].onclick();
     update();
     dialog.showModal();
@@ -472,7 +533,10 @@ export function setupPanel(
   };
   dialog.onclose = () => {
     launch.setAttribute("aria-expanded", "false");
-    launch.focus();
+    launch.focus({ preventScroll: true });
+    dockHovered = dock.matches(":hover");
+    revealDock(true);
   };
+  scheduleHide();
   return wallpaperPanel(find("#wallpaper"), backWall, redraw);
 }

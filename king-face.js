@@ -71,7 +71,7 @@ export function expressionRig(material) {
   };
   const { sin, max } = Math;
   const smooth = MathUtils.smoothstep;
-  return (t, peek, rest, pose) => {
+  return (t, peek, rest, pose, phase = t % 38) => {
     const clock = t % 19;
     let blink = 0;
     for (const start of [1.43, 5.12, 8.61, 8.99, 13.45, 17.16]) {
@@ -99,7 +99,7 @@ export function expressionRig(material) {
       smooth(gaze, 5.35, 5.51);
     const lid = max(
       blink,
-      rest * (smooth(t % 38, 27, 27.72) - smooth(t % 38, 33.7, 34.28)),
+      rest * (smooth(phase, 27, 27.72) - smooth(phase, 33.7, 34.28)),
     );
     expression.set(smile, lift, breath, lid);
     eyeMotion.set(

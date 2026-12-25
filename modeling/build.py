@@ -378,7 +378,7 @@ radii=[]
 
 wood_rng=random.Random(258)
 W=wood_rng.random
-def branch(points,r,depth):
+def branch(points,r,depth,stub=.13):
     start=len(wood.xyz)
     phase=W()*tau
     offset=W()
@@ -386,10 +386,11 @@ def branch(points,r,depth):
     prior=V((0,0,1))
     # Breaks occur at different diameters. Keep the torn lip irregular,
     # then roll it back into recessed end grain rather than a needle.
-    stub=(.135 if depth==2 else .39)+.17*offset
+    run=sum((V(b)-V(a)).length for a,b in zip(points,points[1:]))
+    distance=0
     # Bend the final internode twice, with a shorter change of direction
     # where the branch snapped. Follow the new centreline for the normals.
-    controls=points
+
     points=list(map(V,points))
     end=points.pop()
     prev=points[-1]
@@ -402,13 +403,15 @@ def branch(points,r,depth):
     for i in range(steps+1):
         t=i/steps
         c=curve(points,t)
+        if i:distance+=(c-last_center).length
+        last_center=c
         axis=(curve(points,min(1,t+.002))-curve(points,max(0,t-.002))).normalized()
         n=axis.cross(prior).normalized()
         prior=n.cross(axis).normalized()
-        taper=stub+(1-stub)*(1-t)**1.08
+        taper=stub+(1-stub)*max(0,1-distance/run)**1.14
         wear=max(0,(t-.72)/.28)**2
         taper*=1-.26*wear
-        flare=(1+1.12*exp(-t*5.7)) if depth<2 else 1
+        flare=(1+.45*exp(-t*8)) if depth<2 else 1
         swell=1+min(1,r*6)*(.073*sin(17*t+phase)+.032*sin(44*t))
         radii.append(((c.x,-c.z,c.y),r*taper*flare))
         twist=.32*sin(8*t+phase)+.16*cos(t*17+phase)
@@ -420,10 +423,10 @@ def branch(points,r,depth):
             split*=.62+.34*sin(17*t+3*a+phase)
             ribs=.11*sin(3*a+phase)+.085*cos(5*a+4*t)+.037*sin(13*a+phase+8*t)
             relief=.018*cos(21*a+9*t+phase)+.012*sin(49*t+17*a)
-            radius=r*taper*flare*swell*(1+.51*ribs+relief-.11*split-.29*wear*max(0,cos(3*a+phase))**4)
+            radius=r*taper*flare*swell*(1+1.13*ribs+1.6*relief-.27*split-.29*wear*max(0,cos(3*a+phase))**4)
             out=n*cos(angle)+prior*sin(angle)
             tear=bias*sin(a+phase)+.24*cos(3*a-phase)+.11*sin(9*a+phase)-.47*max(0,cos(3*a+phase))**14
-            point=c+out*radius+axis*(wear*tear*r*stub*1.68)
+            point=c+out*radius+axis*(wear*tear*r*stub*2.06)
             # Turn outer rootlets smoothly back inside the four glass panes.
             if abs(point.x)>4.42:
                 point.x=(4.42+.48*np.tanh((abs(point.x)-4.42)/.48))*(1 if point.x>0 else -1)
@@ -431,7 +434,7 @@ def branch(points,r,depth):
             if point.z > .26:point.z=.26+.16*np.tanh((point.z-.26)/.16)
             if point.y < -2.52:point.y=-2.52-.18*np.tanh((-2.52-point.y)/.18)
             wood.xyz.append((point.x,-point.z,point.y))
-            wood.uv.append((.008+.98*t,j/sides+offset+twist/tau))
+            wood.uv.append((.24*distance+offset,j/sides+offset+twist/tau+.013*sin(3*a+phase+8*t)))
             k=len(wood.xyz)-1
             if i*j:wood.faces.append((k-sides-2,k-1,k,k-sides-1))
     wood.faces.append(tuple(range(start,start+sides)))
@@ -449,62 +452,37 @@ def branch(points,r,depth):
             wood.uv.append((.68+.08*fraction*cos(angle),offset+.31*fraction*sin(angle)))
             k=len(wood.xyz)-1
             if j:wood.faces.append((k-sides-2,k-1,k,k-sides-1))
-    if not depth:return
-    points=controls
-    for j in range(8 if depth==2 else 2):
-        t=.13+(.76*((j+W())/8) if depth==2 else W()*.57)
-        base=curve(points,t)
-        axis=(curve(points,t+.03)-base).normalized()
-        a=tau*(j*.382+phase+.08*W())
-        lateral=axis.cross(V((0,0,1))).normalized()
-        out=lateral*cos(a)+lateral.cross(axis)*sin(a)
-        length=(.71+W()*.58) if depth==2 else .27+.25*W()
-        end=base+length*(out*(.55+.45*W())+axis*(.47+.56*W()))
-        end.z=min(.55,end.z)
-        end.y=min(1.95,max(-2.41,end.y))
-        d=end-base
-        flare=out*(.08+.21*W())*length
-        hook=V((W()-.45,W()-.56,W()-.5))*length*.39
-        childrad=r*(1-t)**.74*(.24+.31*W())
-        lengthScale=min(1,.32+childrad*7.5)
-        d*=lengthScale
-        end=base+d
-        branch([base,base+d*.23+axis*length*.14+flare*lengthScale*.53,base+d*.69+hook*lengthScale,end,end+d*.14-hook*.22],max(.052,childrad),depth-1 if childrad>.077 else 0)
 
-branch([(-2.37,-2.45,-.36),(-1.69,-1.31,-.42),(-.72,-.54,-.68),(.38,-.074,-.73),(1.25,.87,-.99),(2.42,1.55,-1.32)],.69,2)
-branch([(-2.11,-2.19,-.39),(-1.63,-1.32,-.24),(-1.91,-.32,-.49),(-1.64,.38,-.68),(-1.31,1.35,-1.17)],.399,2)
-branch([(-1.95,-1.74,-.19),(-.64,-1.33,-.212),(.38,-1.48,-.19),(1.44,-1.07,-.32),(2.79,-.32,-.67),(3.38,.33,-1.06)],.434,2)
-branch([(-1.77,-1.56,-.35),(-2.49,-.72,-.41),(-3.47,.12,-.61),(-4.18,1.42,-.93)],.294,2)
-branch([(-1.77,-1.51,-.14),(-1.12,-1.83,.42),(-.23,-2.17,.71),(.4,-2.29,1.18)],.23,2)
-# Seamless tangential wood texture. Warp fine fibres around old growth knots.
-v,u=np.mgrid[0:1:1024j,0:1:1536j].astype(np.float32)
+# Long, flattened root spurs. A pair of ribs leaves a hollow below the main fork.
+branch([(-2.52,-2.47,-.52),(-1.71,-1.46,-.51),(-1.15,-.92,-.43),(-.32,-.66,-.61),(.39,-.21,-.82),(.74,.29,-.91),(1.48,.69,-1.05),(1.97,1.24,-1.27),(2.39,1.51,-1.28)],.68,2,.24)
+branch([(-2.02,-1.79,-.44),(-1.32,-.83,-.26),(-.99,-.51,-.24),(-.23,-.13,-.39),(.23,-.11,-.61),(.87,.29,-.91)],.239,2,.32)
+branch([(-1.67,-1.24,-.35),(-1.48,-.56,-.55),(-1.84,-.04,-.66),(-1.76,.53,-.86),(-1.44,.84,-1.01),(-1.36,1.29,-1.06)],.36,2,.24)
+branch([(-1.86,-.24,-.61),(-1.9,.22,-.62),(-2.33,.52,-.87),(-2.56,.56,-.97)],.115,1,.37)
+branch([(-1.7,.52,-.85),(-1.63,.85,-.87),(-1.71,1.21,-.93)],.075,1,.25)
+branch([(-1.98,-1.59,-.34),(-2.65,-.76,-.53),(-3.34,-.4,-.52),(-3.69,.31,-.59),(-4.07,.57,-.66),(-4.26,1.17,-.82)],.30,2,.19)
+branch([(-3.4,-.33,-.54),(-3.6,.02,-.45),(-4.06,.19,-.31),(-4.61,.22,-.49)],.11,1,.21)
+branch([(-1.65,-1.45,-.29),(-.86,-1.26,-.19),(-.31,-1.42,-.26),(.29,-1.41,-.31),(1.27,-.97,-.26),(1.83,-.86,-.48),(2.47,-.31,-.61),(3.31,-.09,-.76),(3.8,.34,-.99)],.39,2,.22)
+branch([(.42,-1.34,-.32),(1.17,-1.19,-.27),(1.91,-.96,-.38),(2.49,-.33,-.61)],.123,1,.32)
+branch([(1.57,-.9,-.38),(1.99,-.61,-.42),(2.09,-.19,-.49),(2.49,.24,-.53)],.124,1,.23)
+branch([(2.46,-.3,-.59),(2.81,-.43,-.67),(3.62,-.31,-.62)],.084,1,.32)
+branch([(-1.86,-1.39,-.26),(-1.13,-1.95,.03),(-.28,-2.18,.26),(.4,-2.43,.56)],.244,2,.18)
+branch([(-1.12,-.92,-.38),(-.67,-1.03,-.24),(-.41,-1.41,-.28),(.08,-1.62,-.33),(.88,-2.33,-.31)],.184,2,.14)
+branch([(.1,-.44,-.78),(.47,.13,-.78),(.36,.54,-.65),(.57,1.01,-.68),(.91,1.28,-.98)],.144,1,.32)
+branch([(.43,.42,-.68),(.32,.81,-.81),(.17,.96,-.9)],.055,1,.25)
+branch([(.15,-.41,-.78),(.85,.07,-.69),(1.43,.19,-.73),(1.91,.58,-.86),(2.76,.72,-.95),(3.19,1.12,-1.04)],.197,2,.19)
+branch([(1.22,.55,-1.02),(1.73,.89,-.91),(2.35,.87,-.98),(2.87,1.03,-1.07)],.12,1,.25)
+branch([(1.49,.7,-1.04),(1.76,1.21,-1.13),(1.8,1.56,-1.18),(1.69,1.87,-1.21)],.099,1,.32)
+branch([(1.89,1.13,-1.21),(2.28,1.28,-1.19),(2.68,1.56,-1.22),(2.91,1.58,-1.24)],.094,1,.26)
 noise=np.random.default_rng(2112)
-def field(x,y,w,h):
-    grid=noise.normal(size=(h,w)).astype(np.float32)
-    a,b=(x*w)%w,(y*h)%h
-    i,j=a.astype(int)%w,b.astype(int)%h
-    f,g=a-np.floor(a),b-np.floor(b)
-    f*=f*(3-2*f);g*=g*(3-2*g)
-    return ((1-g)*((1-f)*grid[j,i]+f*grid[j,(i+1)%w])+g*((1-f)*grid[(j+1)%h,i]+f*grid[(j+1)%h,(i+1)%w]))
-z=v+.019*field(u,v,6,4)+.006*field(u,v,17,13)+.001*field(u,v,75,66)
-knots=np.zeros_like(v)
-for x,y in [(.32,.18),(.51,.69),(.64,.37),(.75,.88),(.16,.54),(.53,.04)]:
-    dy=(v-y+.5)%1-.5
-    rr=np.sqrt(((u-x)/.049)**2+(dy/.036)**2)
-    z+=dy*1.34*np.exp(-rr*rr*.48)
-    knots+=(.18*np.cos(24*rr)-.16)*np.exp(-2*rr*rr)-.57*np.exp(-rr*rr*23)
-cloud=field(u,z,10,17)
-grain=.18*cloud+.13*field(u,z,12,57)+.128*field(u,z,21,146)+.099*field(u,z,41,319)
-cracks=np.clip((field(u,z,8,109)-1.03)*2,0,1)
-pits=np.clip((field(u,v,209,145)-1)*1.6,0,1)
-fibres=field(u,z,52,390)
-checks=np.clip((field(u,z,20,168)-.93)*2,0,1)*np.clip(.58+field(u,v,11,23),0,1)
-tone=np.clip(.70+.36*grain+.46*knots-.21*cracks-.22*pits+.059*noise.normal(size=u.shape)+.058*field(u,v,73,94)+.082*fibres-.31*checks,.14,1.21)
-timber=tone[...,None]*np.array([.46,.312,.218])+(np.maximum(0,tone-.8)**2)[...,None]*np.array([.091,.24,.22])
 # Weld the whole root mass before weathering. A separate source retains
 # the longitudinal UV field through the voxel union.
 import bmesh
-source=wood.finish('Fibre guides',material('Heartwood',(.15,.067,.022),.76,timber))
+heart=material('Heartwood',(1,1,1),.82)
+tex=heart.node_tree.nodes.new('ShaderNodeTexImage')
+tex.image=bpy.data.images.load(str(root/'modeling'/'heartwood.png'))
+tex.image.pack()
+heart.node_tree.links.new(tex.outputs['Color'],heart.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
+source=wood.finish('Fibre guides',heart)
 bm=bmesh.new()
 bm.from_mesh(source.data)
 bmesh.ops.remove_doubles(bm,verts=bm.verts[:],dist=.000005)
@@ -577,11 +555,11 @@ for i,(center,radius) in enumerate(radii):tree.insert(center,i)
 tree.balance()
 thickness=np.array([radii[tree.find(co)[1]][1] for co in xyz])
 strength=np.clip((thickness-.023)*6,.075,1)
-loss=(.008*weather(xyz,10.6)-.039*pockets**2-.013*chips+.0035*rough)*strength
+loss=(.008*weather(xyz,10.6)-.056*pockets**2-.013*chips+.0035*rough)*strength
 log.data.vertices.foreach_set('co',(xyz+normal*loss[:,None]).astype(np.float32).ravel())
 log.data.update()
 apply_modifier('SMOOTH',factor=.49,iterations=2)
-apply_modifier('DECIMATE',ratio=min(1,58000/len(log.data.vertices)))
+apply_modifier('DECIMATE',ratio=min(1,88000/len(log.data.vertices)))
 log.data.update()
 if not log.data.uv_layers:log.data.uv_layers.new()
 apply_modifier('DATA_TRANSFER',object=source,use_loop_data=True,data_types_loops={'UV'},loop_mapping='POLYINTERP_NEAREST')

@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><link rel="icon" href="data:," /><title>沉木草缸</title>
+  /><link rel="icon" href="data:," /><title>鱼你在一起</title>
   <style>
     body {
       margin: 0;
@@ -24,7 +24,17 @@
       color: inherit;
       background: none;
     }
+    .titlebar-drag {
+      position: fixed;
+      top: 0;
+      left: 76px;
+      right: 92px;
+      height: 28px;
+      z-index: 5;
+      -webkit-app-region: drag;
+    }
   </style>
+  <div class="titlebar-drag" data-tauri-drag-region></div>
   <nav>
     <button>灯光 · 日间</button><button>暂停</button><button>回正</button
     ><button>全屏</button>

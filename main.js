@@ -1,3 +1,4 @@
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import { ornament } from "./ornament.js";
 import { decoration, present } from "./decor.js";
 import { aquariumLamp } from "./lamp.js";
@@ -258,12 +259,41 @@ controls.addEventListener(
   () =>
     (view.textContent = camera.position.length() > front + 9 ? "近景" : "全缸"),
 );
-full.onclick = () =>
-  document.fullscreenElement
-    ? document.exitFullscreen()
-    : document.documentElement.requestFullscreen();
+const inTauri = isTauri();
+let isNativeFullscreen = false;
+async function toggleFullscreen() {
+  if (inTauri) {
+    try {
+      isNativeFullscreen = await invoke("toggle_fullscreen");
+      full.textContent = isNativeFullscreen ? "退出全屏" : "全屏";
+      return;
+    } catch (e) {
+      console.error("toggle_fullscreen failed:", e);
+    }
+  }
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+}
+full.onclick = toggleFullscreen;
 document.onfullscreenchange = () =>
   (full.textContent = document.fullscreenElement ? "退出全屏" : "全屏");
+if (inTauri) {
+  document
+    .querySelector(".titlebar-drag")
+    ?.addEventListener("dblclick", toggleFullscreen);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "F11") {
+      e.preventDefault();
+      toggleFullscreen();
+    } else if (
+      e.key === "Escape" &&
+      isNativeFullscreen &&
+      !document.querySelector("dialog[open]")
+    ) {
+      toggleFullscreen();
+    }
+  });
+}
 
 let last = 0,
   dirty = true;

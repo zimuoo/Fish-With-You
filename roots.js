@@ -18,15 +18,24 @@ export function aquascape(
   const wood = assets.getObjectByName("Bogwood");
   wood.position.set(0, 0, 0);
   wood.material.bumpMap = wood.material.map;
-  wood.material.bumpScale = 0.006;
+  wood.material.bumpScale = 0.016;
+  wood.material.roughness = 0.77;
   // Mix a finer, warped sample into exposed fibres. Fade it out before
   // the grooves become smaller than a pixel in the full-tank view.
   wood.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <map_fragment>",
-      `
+    shader.vertexShader =
+      "varying vec3 rootPoint;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nrootPoint=position;",
+      );
+    shader.fragmentShader =
+      "varying vec3 rootPoint;\n" +
+      shader.fragmentShader.replace(
+        "#include <map_fragment>",
+        `
       #include <map_fragment>
-      vec2 scale = vec2(3.71,2.31);
+      vec2 scale = vec2(2.23,2.8);
       vec2 fibreUV = vMapUv*scale + vec2(.37,.13);
       float closeUp = 1.-smoothstep(.004,.022,length(fwidth(fibreUV)));
       float warp = texture2D(map,vMapUv*.72+.18).r;
@@ -34,9 +43,16 @@ export function aquascape(
       vec3 fibre = texture2D(map,fibreUV).rgb;
       float fissure = 1.-smoothstep(.016,.052,fibre.r);
       float weathering = smoothstep(.026,.119,warp);
-      diffuseColor.rgb *= 1.+closeUp*(.38*(fibre.r-.082)*4.-.42*fissure*weathering);
+      // Object-space weathering is continuous where the fork changes UV islands.
+      vec2 chipUV=vec2(rootPoint.x+.51*rootPoint.z,rootPoint.y-.63*rootPoint.z);
+      float flakes=texture2D(map,chipUV*.53).r;
+      float stain=texture2D(map,chipUV.yx*.18+.1).r;
+      float pits=1.-smoothstep(.015,.05,flakes+.13*stain);
+      diffuseColor.rgb *= 1.22+closeUp*(1.24*(fibre.r-.08)-.21*fissure*weathering
+        +.98*(flakes-.075)-.34*pits);
+      diffuseColor.rgb*=mix(vec3(.81,.89,.8),vec3(1.17,1.12,1.03),smoothstep(.035,.15,stain));
       `,
-    );
+      );
   };
   wood.material.map.anisotropy = 8;
   wood.geometry.computeBoundingBox();
@@ -88,7 +104,7 @@ export function aquascape(
      }else diffuseColor.rgb*=1.47*lit;
     `,
           );
-        leafSurface(s, "vec2(uv.x,2.*uv.y-1.)", "transmission");
+
         s.fragmentShader = s.fragmentShader.replace(
           "#include <opaque_fragment>",
           `
@@ -97,6 +113,7 @@ export function aquascape(
         `,
         );
         bottomLight(s, time);
+        leafSurface(s, "vec2(uv.x,2.*uv.y-1.)", "transmission");
       };
       source.geometry.computeBoundingBox();
       const plants = new T.InstancedMesh(

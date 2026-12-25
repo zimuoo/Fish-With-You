@@ -167,8 +167,8 @@ export function meadow(scene, floor, time, transmission, wake) {
     #include <opaque_fragment>
     `,
           );
-      if (tall) leafSurface(s, "blade.xy", "through");
       bottomLight(s, time);
+      if (tall) leafSurface(s, "blade.xy", "through");
     };
     plants.userData = { decor: tall ? "stems" : "carpet", rooted: true };
     scene.add(plants);

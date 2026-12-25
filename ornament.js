@@ -1,3 +1,4 @@
+import { lotus, seatHeight } from "./lotus.js";
 import { expressionRig } from "./king-face.js";
 import { mantle, soilKick } from "./king-effects.js";
 import * as T from "three";
@@ -45,7 +46,8 @@ export function ornament(parent, asset, soil) {
       }
     } else joints[o.name] = o;
   });
-  parent.add(root);
+  const throne = lotus();
+  parent.add(root, throne);
   const cape = mantle(root, joints.Torso);
   const grains = soilKick(soil);
   joints.RibbonL.visible = joints.RibbonR.visible = false;
@@ -55,11 +57,13 @@ export function ornament(parent, asset, soil) {
   try {
     enabled = localStorage.getItem(key) === "on";
   } catch {}
-  root.visible = enabled;
+  root.visible = throne.visible = enabled;
   let elapsed = 0,
     last = null,
     launch = null,
-    cycle = -1;
+    cycle = -1,
+    manual = null,
+    held = 0;
   const inv = new T.Quaternion(),
     q = new T.Quaternion(),
     dir = new T.Vector3();
@@ -75,27 +79,59 @@ export function ornament(parent, asset, soil) {
     last = time;
     if (!enabled) return;
     elapsed += dt;
-    const t = elapsed;
+    // During a requested flight, resume the route from the same footprint.
+    const hold =
+      manual === null ? 0 : T.MathUtils.clamp(elapsed - manual, 0, 11.5);
+    const t = elapsed - held - hold;
+    if (hold === 11.5) {
+      held += hold;
+      manual = null;
+    }
+    throne.position.set(
+      0,
+      floor(0, 2.43) + (present("soil") ? 0.012 : 0),
+      2.43,
+    );
+    const seat = throne.position.y + seatHeight;
     const round = Math.floor(t / 76);
     if (round !== cycle) {
       cycle = round;
       if (launch === null || t - launch > 18) launch = round * 76 + 38;
     }
-    const f = t - launch;
+    const riding = manual !== null && elapsed >= manual;
+    const f = riding ? elapsed - manual : t - launch;
     const S = (a, b) => smooth(f, a, b);
-    const travelSign = Math.floor(launch / 38) % 2 === 0 ? 1 : -1;
+    const travelSign = Math.floor(t / 38) % 2 === 0 ? 1 : -1;
     const flight = 0.46 * S(0.46, 0.98) + 0.54 * S(0.75, 2.25) - S(7.2, 9.6);
     const travel = S(0.48, 4.9) - S(4.9, 9.65);
-    const crouch = S(0.08, 0.46) - S(0.46, 0.71) + S(9, 9.63) - S(9.63, 10.44);
     const pose = S(0.44, 1.76) - S(8.3, 9.62);
+    const compress = (at) =>
+      0.42 * (smooth(t, at - 0.34, at) - smooth(t, at, at + 0.19));
+    const lapStart = Math.floor(t / 38) * 38;
+    const crouch =
+      S(0.08, 0.46) -
+      S(0.46, 0.71) +
+      S(9, 9.63) -
+      S(9.63, 10.44) +
+      (compress(lapStart + 16) +
+        compress(lapStart + 17.32) +
+        compress(lapStart + 36.75)) *
+        (1 - pose);
     const phase = t % 38;
     const stepTime = Math.min(1, phase / 16);
+    const turn = smooth(phase, 7.38, 8.62);
+    const sideOfTank = Math.floor(t / 38) % 2 === 0 ? -1 : 1;
+    const sign = sideOfTank * (1 - 2 * turn);
     const walking = smooth(phase, 0, 1.1) - smooth(phase, 14.9, 16);
+    const board = smooth(phase, 16, 17.25);
+    const leave = smooth(phase, 36.75, 38);
+    const onSeat = board - leave;
+    const hop = sin(PI * onSeat);
     const rest =
-      (smooth(phase, 16, 18) - smooth(phase, 35.6, 38)) *
-      (1 - S(0, 0.44) + S(9.95, 11.5));
-    const walk = walking * (1 - pose) * (1 - crouch);
-    const sign = Math.floor(t / 38) % 2 === 0 ? 1 : -1;
+      (smooth(phase, 17.45, 19.5) - smooth(phase, 34.55, 36.55)) *
+      (1 - S(0, 0.43) + S(9.95, 11.5));
+    const walk =
+      walking * (1 - pose) * (1 - crouch) * (1 - 0.86 * sin(PI * turn));
     const progress =
       stepTime * 22 +
       0.23 * sin(4 * PI * stepTime) +
@@ -108,35 +144,40 @@ export function ornament(parent, asset, soil) {
         smooth(phase, 4.28, 4.85) +
         smooth(phase, 10, 10.62) -
         smooth(phase, 11.5, 12.1));
-    emote?.(t, peek, rest, pose);
-    const baseX = sign * (-1.22 + (2.44 * progress) / 22);
-
-    const x = baseX * (1 - travel) + (travelSign > 0 ? 1.66 : -1.66) * travel;
+    emote?.(elapsed, peek, rest, pose, phase);
+    const distance = 0.68 + (2.44 * Math.min(progress, 22 - progress)) / 22;
+    const baseX = sideOfTank * (distance * (1 - board) - 0.68 * leave);
+    const x = baseX * (1 - travel) + travelSign * 1.66 * travel;
     const z = 2.43 - 0.22 * flight + sign * 0.018 * walk * cos(beat - 0.18);
-    const landing = floor(x, z) + (present("soil") ? 0.035 : 0.006);
+    const ground = floor(x, z) + (present("soil") ? 0.028 : 0.001);
+    const platform = smooth(onSeat, 0.04, 0.48);
+    const landing = T.MathUtils.lerp(ground, seat, platform);
     const bounce = walk * (0.026 + 0.017 * cos(2 * march) + 0.007 * sin(march));
     root.position.set(
       x,
       landing +
+        0.159 * hop +
         0.76 *
           (0.504 +
             0.046 * Math.sin(PI * rest) -
-            0.403 * rest -
+            0.421 * rest -
             0.121 * crouch -
             bounce) +
         flight * (1.67 + 0.16 * sin(f * 1.5)),
       z,
     );
     root.rotation.y =
+      -sideOfTank * 0.88 * hop +
       sign * 1.48 * walk * (1 - flight) +
-      0.12 * sin(t * 0.62) * (1 - walk) +
+      0.12 * sin(elapsed * 0.62) * (1 - walk) +
       flight * travelSign * (0.69 - 1.38 * S(4.1, 5.85));
     joints.Torso.rotation.set(
       0.045 +
         walk * (0.28 + 0.043 * sin(2 * march - 0.65)) +
+        0.22 * hop +
         0.37 * pose +
         0.26 * crouch +
-        0.022 * sin(t * 2.4),
+        0.022 * sin(elapsed * 2.4),
       -0.16 * walk * sin(march - 0.34) - 0.13 * pose,
       0.066 * walk * cos(march - 0.24) - 0.115 * pose,
     );
@@ -145,9 +186,9 @@ export function ornament(parent, asset, soil) {
         0.09 * peek -
         0.39 * pose +
         0.09 * rest +
-        0.04 * sin(1.7 * t),
+        0.04 * sin(1.7 * elapsed),
       -((0.47 + 0.105 * sin(march - 0.72)) * walk + 0.51 * peek) * sign +
-        0.23 * sin(t * 0.84) * (1 - rest),
+        0.23 * sin(elapsed * 0.84) * (1 - rest),
       0.06 * pose + 0.115 * peek,
     );
     for (const s of [-1, 1]) {
@@ -165,6 +206,7 @@ export function ornament(parent, asset, soil) {
           0.48 * lift +
           0.56 * rest +
           0.64 * crouch +
+          hop * (high ? 0.73 : 0.28) +
           pose * (high ? 1 : -0.46),
       );
       const knee = point(
@@ -175,7 +217,8 @@ export function ornament(parent, asset, soil) {
         0.19 * stride -
           (0.4 + 0.09 * cos(2 * march)) * walk -
           0.57 * lift -
-          0.68 * crouch +
+          0.68 * crouch -
+          hop * (high ? 0.59 : 0.87) +
           0.2 * rest -
           pose * (high ? 0.58 : 0.93),
       );
@@ -246,14 +289,16 @@ export function ornament(parent, asset, soil) {
       hand.quaternion.copy(fore.invert());
       hand.rotateZ(-s * rest * 1.24 + high * (pose * 2.25 + peek * 1.6));
       joints["Plume" + side].rotation.set(
-        -0.08 + 0.073 * sin(t * 2.7 + s) + 0.24 * pose,
-        0.085 * sin(t * 2 + s),
-        0.04 * sin(t * 2.3 + s),
+        -0.08 + 0.073 * sin(elapsed * 2.7 + s) + 0.24 * pose,
+        0.085 * sin(elapsed * 2 + s),
+        0.04 * sin(elapsed * 2.3 + s),
       );
     }
     // Follow the bank with the supporting boot until the toes leave the bed.
     const contact =
-      (1 - rest) * (1 - smooth(f, 0.47, 0.64) + smooth(f, 9.36, 9.61));
+      (1 - rest) *
+      (1 - smooth(hop, 0, 0.2)) *
+      (1 - smooth(f, 0.47, 0.64) + smooth(f, 9.36, 9.61));
     if (contact > 0) {
       let gap = Infinity;
       for (const foot of [joints.FootL, joints.FootR]) {
@@ -262,21 +307,25 @@ export function ornament(parent, asset, soil) {
         );
         gap = Math.min(
           gap,
-          sole.y - floor(sole.x, sole.z) - (present("soil") ? 0.028 : 0.001),
+          sole.y -
+            (onSeat > 0.5
+              ? seat
+              : floor(sole.x, sole.z) + (present("soil") ? 0.028 : 0.001)),
         );
       }
       root.position.y -= gap * contact;
     }
     cape(
-      t,
+      elapsed,
       walk,
       rest,
       pose,
       crouch,
       travelSign * pose * sin(PI * S(3.9, 6.1)),
     );
-    if (f >= 0.49 && f < 1.55 && kicked !== launch) {
-      kicked = launch;
+    const event = riding ? manual : launch;
+    if (f >= 0.49 && f < 1.55 && kicked !== event && onSeat === 0) {
+      kicked = event;
       if (soil && present("soil")) {
         const feet = [joints.FootL, joints.FootR].map((foot) =>
           parent.worldToLocal(
@@ -298,7 +347,7 @@ export function ornament(parent, asset, soil) {
         0.04 * walk * sin(march) -
         0.25 * crouch,
     );
-    staff.rotateX(0.03 * sin(t * 1.7));
+    staff.rotateX(0.03 * sin(elapsed * 1.7));
     return { flight, rest, walk };
   }
   return {
@@ -309,15 +358,24 @@ export function ornament(parent, asset, soil) {
     },
     set(on) {
       if (!on) grains.update(Infinity);
-      enabled = root.visible = on;
+      enabled = root.visible = throne.visible = on;
       try {
         localStorage.setItem(key, on ? "on" : "off");
       } catch {}
     },
     fly() {
-      if (cycle === -1) cycle = 0;
-      if (launch === null || elapsed < launch || elapsed - launch > 10.5)
-        launch = elapsed;
+      if (manual !== null) return;
+      const route = elapsed - held;
+      if (launch !== null && route >= launch && route - launch < 11.5) return;
+      const phase = route % 38;
+      const delay =
+        phase > 16 && phase < 17.25
+          ? 17.25 - phase
+          : phase > 36.75
+            ? 38 - phase
+            : 0;
+      if (launch !== null && route + delay >= launch && route <= launch) return;
+      manual = elapsed + delay;
     },
   };
 }

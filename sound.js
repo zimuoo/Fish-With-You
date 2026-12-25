@@ -9,14 +9,15 @@ export function aquariumAudio() {
     paused = false;
   const nodes = {};
   let lastSwipe = -1,
-    variant = 0;
+    variant = 0,
+    loading = null;
+  const hasSound = () => !muted && Object.values(levels).some((v) => v > 0);
   function swipe() {
     const track = nodes.glass;
     if (
       !track?.source.buffer ||
       paused ||
       muted ||
-      document.hidden ||
       !levels.glass ||
       context.currentTime - lastSwipe < 0.29
     )
@@ -45,7 +46,7 @@ export function aquariumAudio() {
   }
   function mix() {
     if (!master) return;
-    smooth(master.gain, muted || paused || document.hidden ? 0 : 0.72);
+    smooth(master.gain, paused || !hasSound() ? 0 : 0.72);
     const weight = {
       water: 1,
       pump: flow < 0.01 ? 0 : Math.sqrt(flow) * 0.76,
@@ -61,8 +62,12 @@ export function aquariumAudio() {
       if (id === "pump") smooth(source.playbackRate, 0.84 + flow * 0.16, 0.12);
     }
   }
+  const unlockEvents = ["pointerdown", "click", "keydown"];
+  function clearUnlock() {
+    for (const event of unlockEvents) window.removeEventListener(event, start);
+  }
   async function start() {
-    if (muted) return;
+    if (!hasSound()) return;
     try {
       if (!context) {
         context = new AudioContext();
@@ -70,42 +75,52 @@ export function aquariumAudio() {
         master.gain.value = 0;
         master.connect(context.destination);
       }
-      if (context.state !== "running") await context.resume();
-      await Promise.all(
-        Object.keys(levels).map(async (id) => {
-          if (id in nodes) return;
-          const gain = context.createGain(),
-            source = context.createBufferSource();
-          nodes[id] = { gain, source };
-          gain.gain.value = 0;
-          try {
-            const res = await fetch(
-              import.meta.env.BASE_URL +
-                "sounds/" +
-                id +
-                ".mp3" +
-                (id === "glass" ? "?v=2" : ""),
-            );
-            if (!res.ok) throw Error(id);
-            source.buffer = await context.decodeAudioData(
-              await res.arrayBuffer(),
-            );
-            gain.connect(master);
-            if (id !== "glass") {
-              source.loop = true;
-              source.connect(gain);
-              source.start();
+      if (context.state !== "running") {
+        await context.resume().catch(() => {});
+      }
+      if (!loading) {
+        loading = Promise.all(
+          Object.keys(levels).map(async (id) => {
+            if (id in nodes) return;
+            const gain = context.createGain(),
+              source = context.createBufferSource();
+            nodes[id] = { gain, source };
+            gain.gain.value = 0;
+            try {
+              const res = await fetch(
+                import.meta.env.BASE_URL +
+                  "sounds/" +
+                  id +
+                  ".mp3" +
+                  (id === "glass" ? "?v=2" : ""),
+              );
+              if (!res.ok) throw Error(id);
+              source.buffer = await context.decodeAudioData(
+                await res.arrayBuffer(),
+              );
+              gain.connect(master);
+              if (id !== "glass") {
+                source.loop = true;
+                source.connect(gain);
+                source.start();
+              }
+              mix();
+            } catch (e) {
+              delete nodes[id];
+              throw e;
             }
-            mix();
-          } catch (e) {
-            delete nodes[id];
-            throw e;
-          }
-        }),
-      );
-      if (Object.keys(nodes).every((id) => nodes[id].source.buffer)) {
-        window.removeEventListener("click", start);
-        window.removeEventListener("keydown", start);
+          }),
+        ).finally(() => {
+          loading = null;
+        });
+      }
+      await loading;
+      mix();
+      if (
+        context.state === "running" &&
+        Object.keys(levels).every((id) => nodes[id]?.source.buffer)
+      ) {
+        clearUnlock();
         notify("");
       }
     } catch {
@@ -113,15 +128,19 @@ export function aquariumAudio() {
     }
   }
   let notify = () => {};
-  for (const event of ["click", "keydown"])
-    window.addEventListener(event, start);
-  document.addEventListener("visibilitychange", mix);
+  for (const event of unlockEvents) window.addEventListener(event, start);
+  document.addEventListener("visibilitychange", () => {
+    if (hasSound() && !paused && context?.state === "suspended")
+      context.resume().catch(() => {});
+    mix();
+  });
   function save() {
     try {
       localStorage.setItem(key, JSON.stringify({ ...levels, muted }));
     } catch {}
     mix();
   }
+  if (hasSound()) start();
   return {
     levels,
     get muted() {
@@ -130,11 +149,12 @@ export function aquariumAudio() {
     setMuted(value) {
       muted = value;
       save();
-      if (!value) start();
+      if (hasSound()) start();
     },
     set(id, value) {
       levels[id] = value;
       save();
+      if (value > 0 && hasSound()) start();
     },
     onStatus(fn) {
       notify = fn;

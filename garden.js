@@ -38,9 +38,12 @@ export function garden(scene, floor, wake, light, time) {
       const x = red
         ? side * (2.05 + 1.33 * r * Math.cos(a)) - 0.32
         : -0.31 + 1.94 * r * Math.cos(a);
-      const z =
-        depthScale *
-        (red ? 0.39 + 0.38 * r * Math.sin(a) : -0.97 + 0.64 * r * Math.sin(a));
+      // Keep the moving leaf tips clear of the arch and its rear-facing forks.
+      const z = red
+        ? depthScale * (0.39 + 0.38 * r * Math.sin(a))
+        : -1.84 +
+          0.49 * r * Math.sin(a) -
+          0.38 * T.MathUtils.smoothstep(x, -0.55, 1.15);
       const y = floor(x, z);
       const top = red
         ? -0.79 - 0.64 * r * r + 0.24 * rand() + 0.11 * Math.sin(5 * x)
