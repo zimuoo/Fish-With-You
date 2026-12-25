@@ -488,7 +488,9 @@ export function setupPanel(
     const [id, name] = species[i];
     const row = document.createElement("article");
     row.dataset.id = i;
-    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${id}.${["Arowana", "Turtle"].includes(id) ? "png" : "webp"}" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
+    const thumbnail = id === "Turtle" ? "Turtle-icon.png" :
+      id + (id === "Arowana" ? ".png" : ".webp");
+    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${thumbnail}" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
     row.querySelector(".preview").onclick = () => {
       dialog.close();
       selectFish(index);
