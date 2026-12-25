@@ -456,3 +456,104 @@ console.log("Diffuser particle size, pause, shutoff and restart passed");
   }
   console.log("Decoration toggles, glass floor and plant restoration passed");
 }
+
+// Two long fish can touch even when their centres are well outside the
+// small-fish broad phase. Exercise the same bend and wall solver as the tank.
+{
+  const { cruiseArowana, resolveArowanas } = await import("./arowana-swim.js");
+  const { waterline } = await import("./surface.js");
+  function dragon(x, yaw, phase) {
+    const model = new T.Group();
+    model.name = "Arowana";
+    model.scale.setScalar(2.24);
+    return {
+      model, yaw, phase, p: model.position.set(x, 0, 1.6),
+      speed: 0.65, base: 0.65, turn: 0, pitch: 0,
+      motion: { value: new T.Vector4() }, low: Infinity, high: -Infinity,
+    };
+  }
+  const pair = [dragon(-1.14, 0, 0), dragon(1.14, Math.PI, 2)];
+  pair[1].model.rotation.y = Math.PI;
+  resolveArowanas(pair);
+  assert(pair[0].p.distanceTo(pair[1].p) > 2.35);
+  for (let i = 0; i < 2400; i++) {
+    for (const fish of pair)
+      cruiseArowana(fish, i / 30, 1 / 30, pair, null,
+        i % 600 < 60 ? new T.Vector3(1, 2.51, 1) : null);
+    resolveArowanas(pair);
+    for (const fish of pair) {
+      const { p, sections } = fish;
+      fish.low = Math.min(fish.low, p.y);
+      fish.high = Math.max(fish.high, p.y);
+      for (const offset of sections) {
+        assert(Math.abs(p.x + offset.x) < 4.85);
+        assert(p.z + offset.z > 0.45 && p.z + offset.z < front - 0.12);
+        assert(p.y + offset.y < waterline && p.y + offset.y > -1.75);
+      }
+    }
+  }
+  for (const fish of pair) assert(fish.low < -0.45 && fish.high > 1.55);
+  console.log("Arowana head-on clearance, turns and depth changes passed");
+}
+
+{
+  const { turtle, swimTurtle } = await import("./turtle.js");
+  const { waterSurface, waterline } = await import("./surface.js");
+  const tank = new T.Scene(), water = waterSurface(tank);
+  const swimmer = turtle(new T.Texture());
+  swimmer.scale.setScalar(1.25);
+  tank.add(swimmer);
+  const events = [];
+  let top = -Infinity, shell = -Infinity;
+  const waves = {
+    heightAt: water.heightAt,
+    disturb(x, z, radius, impulse) {
+      const nose = swimmer.userData.snout;
+      assert(Math.hypot(nose.x-x, nose.z-z) < 1e-6);
+      if (Math.abs(impulse) > .006) events.push(Math.sign(impulse));
+      water.disturb(x,z,radius,impulse);
+    },
+  };
+  for (let i = 0; i < 480; i++) {
+    const t = i / 30;
+    swimTurtle(swimmer,t,0,waves);
+    swimTurtle(swimmer,t,0,waves);
+    water.update(t,0);
+    top = Math.max(top, swimmer.userData.snout.y);
+    swimmer.updateMatrixWorld();
+    shell = Math.max(shell, new T.Box3().setFromObject(swimmer.children[0],true).max.y);
+  }
+  console.log("Turtle breathing", {top,shell,events});
+  assert(top > waterline + .04 && shell < waterline);
+  assert.deepEqual(events,[1,-1]);
+}
+
+// Compare against each individual's own cruise speed, including colour morphs.
+{
+  const types = [1, 2, 9, 22, 28];
+  const stats = new Map(types.map(type => [type, { peak: 0, fast: 0, samples: 0 }]));
+  const observe = {
+    update(fishes) {
+      for (const f of fishes) {
+        const record = stats.get(f.type);
+        if (!record) {
+          assert.equal(f.sprint, undefined);
+          continue;
+        }
+        const ratio = f.speed / f.base;
+        record.peak = Math.max(record.peak, ratio);
+        record.fast += Number(ratio > 1.8);
+        record.samples++;
+        assert(Math.abs(f.p.x) < 4.45 && f.p.z < front);
+      }
+    },
+  };
+  const run = school(new T.Scene(), rand, assets, [], observe);
+  for (const type of [9, 22, 28]) run.add(type);
+  for (let frame = 0; frame < 2700; frame++) run(frame / 30);
+  for (const [type, record] of stats) {
+    console.log("Sprint", type, record);
+    assert(record.peak > 2 && record.peak < 4.4);
+    assert(record.fast / record.samples < 0.15);
+  }
+}

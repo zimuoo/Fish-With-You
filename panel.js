@@ -424,6 +424,7 @@ export function setupPanel(
     }
     if (Array.isArray(saved) && saved.length === 33) saved.push(...initialShrimp);
     if (Array.isArray(saved) && saved.length === 37) saved.push(0);
+    if (Array.isArray(saved) && saved.length === 38) saved.push(0);
     if (
       saved?.length === species.length &&
       Array.isArray(saved) &&
@@ -469,7 +470,7 @@ export function setupPanel(
     refresh();
     status.textContent =
       (delta > 0 ? "已添加" : "已移除") +
-      (species[i][0] === "Snail" || species[i][4] === "Shrimp"
+      (["Snail", "Turtle"].includes(species[i][0]) || species[i][4] === "Shrimp"
         ? " 1 只"
         : " 1 条") +
       species[i][1];
@@ -487,7 +488,7 @@ export function setupPanel(
     const [id, name] = species[i];
     const row = document.createElement("article");
     row.dataset.id = i;
-    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${id}.${id === "Arowana" ? "png" : "webp"}" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
+    row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${id}.${["Arowana", "Turtle"].includes(id) ? "png" : "webp"}" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
     row.querySelector(".preview").onclick = () => {
       dialog.close();
       selectFish(index);

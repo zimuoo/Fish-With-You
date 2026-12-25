@@ -1,3 +1,4 @@
+import { turtle, swimTurtle } from "./turtle.js";
 import { leafSurface } from "./foliage.js";
 import { breathe } from "./breathing.js";
 import { front } from "./dimensions.js";
@@ -505,21 +506,22 @@ export function wipe(obj, t, index) {
   p.addScaledVector(f, -0.451 * obj.scale.x);
   place(obj, { p, f, n, b: new V().crossVectors(f, n) }, 0);
 }
-export function residents(scene, assets, fish, wake, algae) {
+export function residents(scene, assets, fish, wake, algae, surface) {
   const trails = [leafRoute(-1), leafRoute(1)];
   for (const r of trails) {
     r.leaf.userData.decor = "leaves";
     scene.parent.add(r.leaf);
   }
-  const ids = [snail, eater, ...shrimpTypes];
+  const turtleId = species.findIndex(([id]) => id === "Turtle");
+  const ids = [snail, eater, ...shrimpTypes, turtleId];
   const groups = Object.fromEntries(ids.map((id) => [id, []]));
   const slots = new Set();
   const spawn = shrimpSpawns();
   const wild = species.findIndex(([id]) => id === "WildShrimp");
   function add(type) {
-    if (!isGrazer(type)) return fish.add(type);
+    if (!groups[type]) return fish.add(type);
     const [name, , size] = species[type];
-    const o = grazerModel(
+    const o = type === turtleId ? turtle() : grazerModel(
       assets.getObjectByName(species[type][4] ?? name),
       type,
     );
@@ -532,11 +534,12 @@ export function residents(scene, assets, fish, wake, algae) {
       if (slot !== 1 && slot !== 4) o.userData.spawn = spawn();
       o.userData.spots.value = slot * 0.39;
     }
+    if (type === turtleId) swimTurtle(o, 0, groups[type].length);
     groups[type].push(o);
     scene.add(o);
   }
   function remove(type) {
-    if (!isGrazer(type)) return fish.remove(type);
+    if (!groups[type]) return fish.remove(type);
     const o = groups[type].pop();
     if (!o) return;
     if (isShrimp(type)) slots.delete(o.userData.slot);
@@ -548,6 +551,7 @@ export function residents(scene, assets, fish, wake, algae) {
   }
   function tick(t) {
     fish(t);
+    groups[turtleId].forEach((o,i) => swimTurtle(o,t,i,surface));
     for (const trail of trails) trail.flutter(wake);
     algae?.begin(t, groups[eater].length + groups[wild].length);
     for (const type of shrimpTypes)

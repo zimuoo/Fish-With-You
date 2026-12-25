@@ -38,6 +38,7 @@ export const species = [
   ["Sunkist", "香吉士虾", 0.212, 0, "Shrimp", 0xff8d18],
   ["Rili", "红琉璃虾", 0.225, 0, "Shrimp", 0xd71310],
   ["Arowana", "金龙鱼", 2.1, 0.65],
+  ["Turtle", "海龟", 1.25, 0],
 ];
 export const dragonColors = ["蓝底金", "过背金", "辣椒红", "白金银", "翡翠青"];
 export const dragonColor = (v = -1) =>

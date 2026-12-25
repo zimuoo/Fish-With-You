@@ -181,6 +181,7 @@ const animateFish = residents(
   ),
   wake,
   algae,
+  surface,
 );
 const monkey = ornament(swimmers, statue, soil);
 const changeDecor = decoration(scene);

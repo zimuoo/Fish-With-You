@@ -1,5 +1,6 @@
+import { turtle } from "./turtle.js";
 import { arowana } from "./arowana.js";
-import { cruiseArowana } from "./arowana-swim.js";
+import { cruiseArowana, resolveArowanas } from "./arowana-swim.js";
 import { breathe } from "./breathing.js";
 import { front } from "./dimensions.js";
 import { feeding } from "./feeding.js";
@@ -39,6 +40,7 @@ function smoothSeam(geometry) {
   smoothed.add(geometry);
 }
 export function specimen(model, state) {
+  if (species[state.type][0] === "Turtle") return turtle();
   if (species[state.type][0] === "Arowana") return arowana(state);
   if (isGrazer(state.type)) return grazerModel(model, state.type);
   const group = model.clone();
@@ -215,6 +217,34 @@ export function specimen(model, state) {
   return group;
 }
 const varieties = { 1: [1, 28, 29, 30], 9: [9, 22, 23, 24, 25, 26, 27] };
+// Extra cruise-speed multiples, powered stroke duration and recovery interval.
+const sprints = {
+  Danio: { boost: 2.65, duration: 0.48, rest: 5.2 },
+  Neon: { boost: 2.85, duration: 0.34, rest: 6.4 },
+  Skirt: { boost: 2.28, duration: 0.46, rest: 8.1 },
+};
+
+function sprintDrive(s, t, dt, room, err) {
+  const { boost, duration, rest } = s.sprint;
+  const clear = T.MathUtils.smoothstep(room, 0.39, 1.02) *
+    (1 - T.MathUtils.smoothstep(Math.abs(err), 0.22, 0.73));
+  if (dt > 0 && t >= s.nextSprint && clear > 0.8) {
+    s.launch = t;
+    // Independent timing keeps a shoal from accelerating in lockstep.
+    const variation = sin(2.31 * t + 4.3 * s.phase);
+    s.nextSprint = t + rest * (1 + 0.32 * variation);
+    s.strokeTime = duration * (1 + 0.17 * cos(t + s.phase));
+  }
+  if (s.launch == null) return 0;
+  const u = (t - s.launch) / s.strokeTime;
+  if (clear < 0.12 || u >= 1) {
+    s.launch = null;
+    return 0;
+  }
+  return boost * clear * T.MathUtils.smoothstep(u, 0, 0.19) *
+    (1 - T.MathUtils.smoothstep(u, 0.49, 1));
+}
+
 export function school(
   scene,
   rand,
@@ -260,6 +290,7 @@ export function school(
   const fishes = [];
   const current = new T.Vector3();
   const food = feeding(scene, foodRandom, surface);
+  let last = 0;
   let nextRise = 1.4;
   function add(type, i = -1) {
     const [, , scale, speed] = species[type];
@@ -276,6 +307,8 @@ export function school(
       goal: new T.Vector3(),
       next: 0,
     };
+    s.sprint = sprints[species[type][4] ?? species[type][0]];
+    if (s.sprint) s.nextSprint = last + 0.65 + s.phase * 0.83;
     s.look = choose(type);
     const { appearance, variant } = s.look;
     const record = species[appearance];
@@ -312,7 +345,7 @@ export function school(
       }
       s.yaw = s.p.x < 0 ? 0 : PI;
     }
-    if (record[0] === "Arowana") s.p.y = 1.4 + rand() * 0.4;
+    if (record[0] === "Arowana") s.p.y = 0.52 + 1.32 * sin(s.phase);
     scene.add(s.model);
     fishes.push(s);
   }
@@ -328,7 +361,6 @@ export function school(
   }
   for (let i = 0; i < 19; i++) add(i < 2 ? 0 : i < 8 ? 1 : 2, i);
 
-  let last = 0;
   const tick = (t) => {
     const dt = Math.min(0.08, t - last);
     last = t;
@@ -375,12 +407,28 @@ export function school(
         dy = atan2(target.y - p.y - 0.035, Math.hypot(dx, dz) + 0.04);
       }
       let ahead = 0;
+      const fx = cos(s.yaw), fz = -sin(s.yaw);
+      let room = 1.2;
+      if (s.sprint) {
+        room = Math.min(room,
+          (3.6 - Math.sign(fx) * p.x) / Math.max(0.01, Math.abs(fx)),
+          (fz > 0 ? front - 0.31 - p.z : p.z - 0.42) / Math.max(0.01, Math.abs(fz)),
+          (s.pitch > 0 ? 2.35 - p.y : p.y + 1.52) / Math.max(0.01, Math.abs(sin(s.pitch))),
+          Math.hypot(goal.x - p.x, goal.z - p.z));
+      }
       for (const other of fishes) {
         if (other === s) continue;
         const x = p.x - other.p.x,
           y = p.y - other.p.y,
           z = p.z - other.p.z;
         const d = Math.hypot(x, y, z);
+        if (s.sprint && d < 2.2) {
+          const along = -x * fx - z * fz;
+          const big = other.model.name === "Arowana";
+          if (along > 0 && Math.abs(x * fz - z * fx) < (big ? 0.85 : 0.34) &&
+              Math.abs(y + along * sin(s.pitch)) < (big ? 0.55 : 0.34))
+            room = Math.min(room, along - (big ? 0.95 : 0.19));
+        }
         const radius = angel || species[other.type][3] <= 0.5 ? 0.85 : 0.48;
         if (d < radius) {
           const w = ((radius - d) * 3) / (d + 0.01);
@@ -423,7 +471,14 @@ export function school(
       const wanted = target
         ? (base * (1.32 + effort * 0.42)) / (1 + Math.abs(err) * 0.6 + ahead)
         : (base * (0.49 + 0.94 * effort)) / (1 + Math.abs(err) * 0.68 + ahead);
-      s.speed += (wanted - s.speed) * (1 - Math.exp(-dt * 3));
+      const thrust = s.sprint
+        ? sprintDrive(s, t, dt, target || s.riseUntil > t ? 0 : room, err)
+        : 0;
+      // Stop pushing before the glide ends. Brake faster if the lane closes.
+      const brake = s.sprint && (room < 0.55 || Math.abs(err) > 0.6);
+      const desired = wanted + base * thrust;
+      const response = thrust && desired > s.speed ? 14 : brake && s.speed > base ? 11 : 3;
+      s.speed += (desired - s.speed) * (1 - Math.exp(-dt * response));
       s.pitch +=
         (clamp(
           dy,
@@ -478,7 +533,11 @@ export function school(
         motion.x += dt * (angel ? 1.7 : 4);
         motion.y *= 1.14;
       }
-      motion.w += dt * (angel ? 6 : 13);
+      if (thrust) {
+        motion.x += dt * thrust * 6.5;
+        motion.y = Math.max(motion.y, 0.17 + 0.104 * thrust);
+      }
+      motion.w += dt * ((angel ? 6 : 13) + 2 * thrust);
       model.rotation.set(
         -s.turn * 0.076,
         s.yaw + 0.026 * sin(motion.x),
@@ -493,6 +552,7 @@ export function school(
           b = fishes[k],
           p = a.p,
           q = b.p;
+        if (a.model.name === "Arowana" || b.model.name === "Arowana") continue;
         const x = p.x - q.x,
           y = p.y - q.y,
           z = p.z - q.z;
@@ -515,6 +575,7 @@ export function school(
           q.z = clamp(q.z - z * w, 0.42, front - 0.31);
         }
       }
+    resolveArowanas(fishes);
     wake?.update(scene.visible ? fishes : [], dt);
   };
   return Object.assign(tick, {
@@ -582,6 +643,13 @@ export function portraits(scene, assets, stock) {
         (2.12 * aspect) / dim.x,
         photoName(type) ? 3.42 : 4.12,
       );
+      if (o.name === "Turtle") {
+        o.scale.setScalar(scale * .89);
+        o.position.set(-center.x * scale, -.05, 1.09);
+        o.rotation.set(.14+.09*sin(.7*t), -.27-.73*sin(t*.51), .05*sin(t*.94), "YXZ");
+        o.userData.pose(t);
+        return;
+      }
       if (isGrazer(type)) {
         const blade = o.userData.blade;
         const yaw = (blade ? 0.23 : 0.61) * sin(t * 0.56);
