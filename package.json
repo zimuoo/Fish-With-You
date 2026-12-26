@@ -2,17 +2,17 @@
   "name": "fish_with_you",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview",
+    "build:web": "npm run build && node modeling/compress-web.mjs",
+    "preview": "npm run build:web && wrangler pages dev dist",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "desktop:build:mac": "tauri build --bundles dmg",
     "desktop:build:win": "tauri build --bundles nsis",
-    "test": "node motion-test.mjs && node feeding-test.mjs && node algae-test.mjs && node breathing-test.mjs"
+    "deploy": "npm run build:web && wrangler pages deploy dist --project-name fish-with-you --branch main"
   },
   "keywords": [],
   "author": "",
@@ -21,12 +21,17 @@
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "lucide": "^1.96.0",
-    "playwright": "^1.66.1",
     "three": "^0.188.0",
     "vite": "^8.4.6"
   },
   "devDependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
     "@tauri-apps/cli": "^2.13.1",
-    "prettier": "^3.10.3"
+    "meshoptimizer": "1.2.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "sharp": "0.35.5",
+    "wrangler": "^4.177.0"
   }
 }

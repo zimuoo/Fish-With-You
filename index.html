@@ -1,43 +1,94 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><link rel="icon" href="data:," /><title>鱼你在一起</title>
-  <style>
-    body {
-      margin: 0;
-      background: #050a0c;
-      color: #e0ede9;
-      font: 13px system-ui;
-    }
-    canvas {
-      display: block;
-    }
-    nav {
-      display: none;
-    }
-    button {
-      font: inherit;
-      cursor: pointer;
-      border: none;
-      color: inherit;
-      background: none;
-    }
-    .titlebar-drag {
-      position: fixed;
-      top: 0;
-      left: 76px;
-      right: 92px;
-      height: 28px;
-      z-index: 5;
-      -webkit-app-region: drag;
-    }
-  </style>
-  <div class="titlebar-drag" data-tauri-drag-region></div>
-  <nav>
-    <button>灯光 · 日间</button><button>暂停</button><button>回正</button
-    ><button>全屏</button>
-  </nav>
-  <script type="module" src="/main.js"></script>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <link rel="icon" href="data:," />
+    <title>鱼你在一起</title>
+    <link rel="stylesheet" href="/intro.css" />
+    <style>
+      body {
+        margin: 0;
+        background: #050a0c;
+        color: #e0ede9;
+        font: 13px system-ui;
+      }
+      canvas {
+        display: block;
+      }
+      nav {
+        display: none;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+        border: none;
+        color: inherit;
+        background: none;
+      }
+      .titlebar-drag {
+        position: fixed;
+        top: 0;
+        left: 76px;
+        right: 92px;
+        height: 28px;
+        z-index: 5;
+        -webkit-app-region: drag;
+      }
+    </style>
+  </head>
+  <body class="starting">
+    <section id="intro" aria-labelledby="intro-title">
+      <picture aria-hidden="true">
+        <source
+          media="(max-aspect-ratio: 1/1)"
+          srcset="/intro/garden-portrait.webp"
+        />
+        <img src="/intro/garden.webp" alt="" fetchpriority="high" />
+      </picture>
+      <div class="plankton" aria-hidden="true"></div>
+      <h1 id="intro-title">
+        <img
+          src="/intro/title.webp"
+          crossorigin="anonymous"
+          alt="鱼你在一起"
+          width="1200"
+          height="400"
+          fetchpriority="high"
+        />
+        <span lang="en">Fish with You</span>
+      </h1>
+      <div class="intro-footer">
+        <div
+          class="tide"
+          role="progressbar"
+          aria-label="加载进度"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div class="current">
+            <div class="fry"></div>
+          </div>
+        </div>
+        <div class="intro-caption">
+          <span role="status">潜入水下</span>
+          <span class="percent" aria-hidden="true">0%</span>
+        </div>
+        <button type="button" hidden>重新加载</button>
+      </div>
+    </section>
+    <div class="titlebar-drag" data-tauri-drag-region></div>
+    <nav>
+      <button>灯光 · 日间</button><button>暂停</button><button>回正</button
+      ><button>全屏</button>
+    </nav>
+    <script type="module">
+      import { enter, fail } from "./intro.js";
+      import("./main.js").then(enter, fail);
+    </script>
+  </body>
 </html>

@@ -4,7 +4,7 @@ import { waterline } from "./surface.js";
 
 const x = 4.32,
   y = -0.95,
-  z = 0.83;
+  z = -2.95;
 const key = "aquarium.co2";
 const tau = 2 * Math.PI;
 
@@ -89,11 +89,11 @@ function hardware(group, light) {
     [
       [5.13, 2.15, z],
       [5.13, 1.66, z],
-      [5.14, 0.64, 0.8],
-      [5.14, -1.94, 0.75],
-      [5.14, -2.73, 0.25],
-      [5.12, -2.89, -1.3],
-      [5.12, -2.89, -3.12],
+      [5.14, 0.64, z-.03],
+      [5.14, -1.94, z-.08],
+      [5.14, -2.73, z-.58],
+      [5.12, -2.89, z-2.13],
+      [5.12, -2.89, z-3.95],
     ].map((p) => new T.Vector3(...p)),
   );
   add(new T.TubeGeometry(hose, 70, 0.056, 16), inner);

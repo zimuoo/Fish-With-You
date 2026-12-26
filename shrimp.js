@@ -1,5 +1,5 @@
 import { present } from "./decor.js";
-import { front, depthScale } from "./dimensions.js";
+import { front, rear, depthScale } from "./dimensions.js";
 import * as T from "three";
 import { species } from "./catalog.js";
 import { floor } from "./substrate.js";
@@ -172,7 +172,7 @@ export function shrimpModel(source, type) {
 
 // Allow shrimp to graze on the low carpet as well as bare soil. Feather
 // both margins so that the feet follow the change in height continuously.
-export function grazingHeight(x, z) {
+function grazingHeight(x, z) {
   const v = z / depthScale - 0.074 * Math.sin(4 * x);
   const cover =
     Number(present("carpet")) *
@@ -187,7 +187,9 @@ export function grazingHeight(x, z) {
 }
 
 const limitX = 4.48,
-  limitZ = front - 0.29;
+  frontZ = front - 0.29,
+  rearZ = rear + 0.35,
+  spawnBands = [rearZ, -5.0, -2.0, 1.35, frontZ];
 // Deal one random depth band per bottom dweller before reusing a band.
 // Only the spawn is stratified. Every later destination spans the full bed.
 export function shrimpSpawns(random = Math.random) {
@@ -197,12 +199,15 @@ export function shrimpSpawns(random = Math.random) {
     const [band] = bands.splice(Math.floor(random() * bands.length), 1);
     return {
       x: limitX * (2 * random() - 1),
-      z: limitZ * ((band + random()) / 2 - 1),
+      z: T.MathUtils.lerp(spawnBands[band], spawnBands[band + 1], random()),
     };
   };
 }
 function choosePatch(random) {
-  return { x: limitX * (2 * random() - 1), z: limitZ * (2 * random() - 1) };
+  return {
+    x: limitX * (2 * random() - 1),
+    z: T.MathUtils.lerp(rearZ, frontZ, random()),
+  };
 }
 
 export function forage(obj, slot, t, trails, random = Math.random) {

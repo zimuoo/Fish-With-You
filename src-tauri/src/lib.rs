@@ -47,26 +47,20 @@ fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  tauri::Builder::default()
+  let builder = tauri::Builder::default()
     .invoke_handler(tauri::generate_handler![
       toggle_fullscreen,
       window_minimize,
       window_close
-    ])
-    .setup(|app| {
-      if cfg!(debug_assertions) {
-        app.handle().plugin(
-          tauri_plugin_log::Builder::default()
-            .level(log::LevelFilter::Info)
-            .build(),
-        )?;
-      }
-      #[cfg(target_os = "windows")]
-      if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_decorations(false);
-      }
-      Ok(())
-    })
+    ]);
+  #[cfg(target_os = "windows")]
+  let builder = builder.setup(|app| {
+    if let Some(window) = app.get_webview_window("main") {
+      let _ = window.set_decorations(false);
+    }
+    Ok(())
+  });
+  builder
     .run(tauri::generate_context!())
     .expect("error while building tauri application");
 }

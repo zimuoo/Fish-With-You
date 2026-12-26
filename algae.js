@@ -1,6 +1,6 @@
 import { floor } from "./substrate.js";
 import * as T from "three";
-import { front, depth } from "./dimensions.js";
+import { front, tankDepth, tankCenter } from "./dimensions.js";
 
 const key = "aquarium.algae.1";
 const V = T.Vector3;
@@ -22,7 +22,7 @@ const { sin, cos, abs } = Math;
 const smooth = T.MathUtils.smoothstep;
 // Positions are fixed to the glass. U follows the pane, V points up.
 function pane(scene, side, light) {
-  const width = side ? depth : 10,
+  const width = side ? tankDepth : 10,
     height = 4.6;
   const nx = Math.round(width * 20),
     ny = Math.round(height * 20);
@@ -95,7 +95,7 @@ function pane(scene, side, light) {
   mesh.name = "缸壁藻层";
   mesh.visible = false;
   mesh.renderOrder = 7;
-  mesh.position.set(side * 4.997, 0.15, side ? 0 : front - 0.003);
+  mesh.position.set(side * 4.997, 0.15, side ? tankCenter : front - 0.003);
   mesh.rotation.y = (side * Math.PI) / 2;
   scene.add(mesh);
   const cells = [];
@@ -109,7 +109,7 @@ function pane(scene, side, light) {
       const p = new V(
         side ? side * 4.991 : u,
         y,
-        side ? -side * u : front - 0.007,
+        side ? tankCenter - side * u : front - 0.007,
       );
       const bed = y - floor(p.x, p.z);
       const border = width * 0.5 - abs(u);
@@ -142,7 +142,9 @@ function pane(scene, side, light) {
   return { mesh, map, cells, normal, side, claims: [] };
 }
 
-export function createAlgae(scene, light, clock = Date.now, storage) {
+export function createAlgae(scene, light) {
+  let storage;
+  const clock = Date.now;
   const panes = [0, -1, 1].map((side) => pane(scene, side, light));
   const total = panes.reduce(
     (sum, pane) => sum + pane.cells.reduce((n, c) => n + c.cap, 0),
@@ -181,7 +183,7 @@ export function createAlgae(scene, light, clock = Date.now, storage) {
     dirty = true;
   }
   try {
-    if (storage === undefined) storage = globalThis.window?.localStorage;
+    storage = globalThis.window?.localStorage;
     const state = JSON.parse(storage?.getItem(key) ?? "null");
     enabled = state?.enabled === true;
     if (validHours(state?.hours)) hours = state.hours;
@@ -384,8 +386,9 @@ export function createAlgae(scene, light, clock = Date.now, storage) {
     }
     const contact = w.attached ? mouth : target.p;
     // Keep the tail clear of the substrate and the pane edges.
-    const u = pane.side ? -pane.side * contact.z : contact.x;
-    const dir = pane.side ? 2.2 : 4.7;
+    const u = pane.side ? -pane.side * (contact.z - tankCenter) : contact.x;
+    const halfPane = pane.side ? tankDepth / 2 : 5;
+    const dir = pane.side ? halfPane - 0.8 : 4.7;
     const resting = T.MathUtils.clamp(
       contact.y * 0.64 + sin(last * 0.71 + w.phase) * 0.38,
       -1.24,
@@ -398,7 +401,7 @@ export function createAlgae(scene, light, clock = Date.now, storage) {
       const heading = Math.atan2(delta.y, dx);
       const tail = small ? 0.15 : 1.04;
       if (
-        abs(u - tail * cos(heading)) < (pane.side ? front : 5) - 0.09 &&
+        abs(u - tail * cos(heading)) < halfPane - 0.09 &&
         contact.y - tail * sin(heading) > -1.88 &&
         contact.y - tail * sin(heading) < 2.36
       )

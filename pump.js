@@ -1,28 +1,39 @@
-import { front } from "./dimensions.js";
+import { tankDepth, tankCenter } from "./dimensions.js";
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-export const outlet = new T.Vector3(4.1, 2.03, -0.46);
+export const outlet = new T.Vector3(4.1, 2.03, -3.56);
+export const secondOutlet = new T.Vector3(4.1, 2.03, 1.49);
 // Jet spreads as it rises. The upper layer feeds a slower, broader bottom return.
-export function pumpCurrent(x, y, z, out) {
+function stream(x, y, z) {
   const d = Math.max(0, outlet.x - x);
   const width = 0.35 + 0.164 * d;
   const centre = Math.min(2.43, outlet.y + 0.213 * d);
   const cross = (z - outlet.z - 0.19 * d) / width;
-  const jet =
+  return (
     Math.exp(-cross * cross - ((y - centre) / width) ** 2 - 0.211 * d) *
-    T.MathUtils.smoothstep(outlet.x + 0.15 - x, 0, 0.2);
+    T.MathUtils.smoothstep(outlet.x + 0.15 - x, 0, 0.2)
+  );
+}
+export function pumpCurrent(x, y, z, out) {
+  const jet = stream(x, y, z);
+  const opposite = stream(x, y, secondOutlet.z + outlet.z - z);
   const wall = Math.max(0, 1 - (x / 5) ** 6);
   return out.set(
-    -(1.37 * jet + 0.119 * y) * Math.min(1, wall * 1.84),
-    (0.072 * (x / 5) ** 3 * Math.max(0, 6.25 - y * y) + 0.27 * jet) *
+    -(1.37 * (jet + opposite) + 0.119 * y) * Math.min(1, wall * 1.84),
+    (0.072 * (x / 5) ** 3 * Math.max(0, 6.25 - y * y) +
+      0.27 * (jet + opposite)) *
       Math.min(1, Math.max(0, 2.53 - y) * 3),
-    0.25 * jet * Math.max(0, 1 - (z * z) / (front * front)),
+    0.25 *
+      (jet - opposite) *
+      Math.max(0, 1 - (((z - tankCenter) * 2) / tankDepth) ** 2),
   );
 }
 const levels = [0, 0.52, 1, 1.6];
 const key = "aquarium.pump";
-export function pump(scene) {
+export function pump(parent) {
+  const scene = new T.Group();
+  parent.add(scene);
   const shell = new T.MeshStandardMaterial({
     color: 0x253037,
     roughness: 0.34,
@@ -125,7 +136,7 @@ export function pump(scene) {
       [5.105, 2.81, -0.97],
       [5.12, 1.2, -1.4],
       [5.1, -2.91, -1.8],
-    ].map((p) => new T.Vector3(...p)),
+    ].map((p) => new T.Vector3(...p).setZ(p[2] + outlet.z + 0.46)),
   );
   scene.add(new T.Mesh(new T.TubeGeometry(cable, 70, 0.024, 10), rubber));
   // Batch the grille by material while keeping the impeller independent.
@@ -144,6 +155,13 @@ export function pump(scene) {
       geometries.forEach((g) => g.dispose());
     }
   }
+  rotor.name = "叶轮";
+  const opposite = scene.clone();
+  // Reflect only depth so both magnets sit on the right pane.
+  opposite.scale.z = -1;
+  opposite.position.z = secondOutlet.z + outlet.z;
+  parent.add(opposite);
+  const otherRotor = opposite.getObjectByName("叶轮");
   let setting = 2,
     speed = 0,
     last = 0;
@@ -169,6 +187,7 @@ export function pump(scene) {
       last = t;
       speed += (levels[setting] - speed) * (1 - Math.exp(-dt * 3));
       rotor.rotation.z -= speed * dt * 12;
+      otherRotor.rotation.z = rotor.rotation.z;
       return speed;
     },
   };

@@ -1,6 +1,7 @@
+import { landscapes } from "./landscapes.js";
 import * as T from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { depth } from "./dimensions.js";
+import { tankDepth as depth, tankCenter } from "./dimensions.js";
 import { floor, glassY, setSoil } from "./substrate.js";
 
 export const plants = {
@@ -23,7 +24,8 @@ export const equipment = {
   co2: "CO₂ 细化器",
   soil: "水草泥",
 };
-const key = "aquarium.decor.1";
+
+const modeKey = "aquarium.landscape.1";
 const hidden = new Set();
 export const present = (id) => !hidden.has(id);
 
@@ -51,13 +53,21 @@ function glassBottom(scene) {
     },
   });
   mirror.rotation.x = -Math.PI / 2;
-  mirror.position.y = glassY;
+  mirror.position.set(0, glassY, tankCenter);
   mirror.name = "反射玻璃底板";
   scene.add(mirror);
   return mirror;
 }
 
-export function decoration(scene) {
+export function decoration(
+  scene,
+  aquatic = scene,
+  redraw = () => {},
+  wake,
+  time = { value: 0 },
+  scenicLight,
+  initialProgress,
+) {
   const items = [];
   let mirror;
   scene.traverse((o) => {
@@ -68,13 +78,14 @@ export function decoration(scene) {
   function apply() {
     const soil = present("soil");
     setSoil(soil);
-    if (!soil && !mirror) mirror = glassBottom(scene);
+    models.get(active)?.userData.setSoil?.(soil);
+    if (!soil && !mirror) mirror = glassBottom(aquatic);
     if (mirror) mirror.visible = !soil;
     for (const item of items) {
-      const { decor, base, onWood } = item.userData;
+      const { decor, base, onWood, baseY = 0 } = item.userData;
       item.visible = present(decor);
       if (decor === "wood")
-        item.position.y = soil ? 0 : glassY - item.userData.low;
+        item.position.y = soil ? baseY : glassY - item.userData.low;
       if (!base) continue;
       const values = item.instanceMatrix.array;
       for (let i = 0; i < item.count; i++) {
@@ -82,36 +93,88 @@ export function decoration(scene) {
         const x = base[j - 1],
           z = base[j + 1];
         if (i < onWood && present("wood"))
-          values[j] = base[j] + (soil ? 0 : glassY - item.userData.low);
+          values[j] = base[j] + (soil ? 0 : glassY - item.userData.low - baseY);
         else values[j] = soil && !(i < onWood) ? base[j] : floor(x, z) - 0.012;
       }
       item.instanceMatrix.needsUpdate = true;
       item.boundingSphere = null;
     }
   }
-  try {
-    const saved = JSON.parse(localStorage.getItem(key));
-    if (Array.isArray(saved)) {
-      // Respect older tanks saved with all plants removed.
-      if (
-        !localStorage.getItem("aquarium.understory.1") &&
-        Object.keys(plants).every(
-          (id) => id === "understory" || saved.includes(id),
-        )
-      ) {
-        hidden.add("understory");
-      }
-      for (const id of Object.keys({ ...plants, ...equipment }))
-        if (saved.includes(id)) hidden.add(id);
+  const shared = ["soil", "pump", "co2"];
+  const originalKey = "aquarium.decor.1";
+  let active, key;
+  const models = new Map();
+  function select(id, onProgress) {
+    const preset = landscapes.find((p) => p.id === id) ?? landscapes[0];
+    if (active === preset) return;
+    active = preset;
+    key = preset.build
+      ? originalKey + ".environment." + preset.id
+      : originalKey;
+    if (preset.build && !models.has(preset)) {
+      const model = preset.build(redraw, wake, time, scenicLight, onProgress);
+      scene.add(model);
+      models.set(preset, model);
     }
+    for (const [p, model] of models) {
+      model.visible = p === preset;
+      model.userData.setActive?.(model.visible);
+    }
+    hidden.clear();
+    let saved;
+    try {
+      saved = JSON.parse(localStorage.getItem(key));
+    } catch {}
+    if (!Array.isArray(saved)) saved = preset.hidden ?? [];
+    if (
+      !preset.build &&
+      Object.keys(plants).every(
+        (id) => id === "understory" || saved.includes(id),
+      )
+    ) {
+      try {
+        if (!localStorage.getItem("aquarium.understory.1"))
+          hidden.add("understory");
+      } catch {}
+    }
+    for (const id of Object.keys({ ...plants, ...equipment }))
+      if (saved.includes(id)) hidden.add(id);
+    if (preset.build) {
+      let common;
+      try {
+        common = JSON.parse(localStorage.getItem(originalKey));
+      } catch {}
+      for (const id of shared)
+        Array.isArray(common) && common.includes(id)
+          ? hidden.add(id)
+          : hidden.delete(id);
+    }
+    apply();
+    try {
+      localStorage.setItem(modeKey, preset.id);
+    } catch {}
+  }
+  let initial;
+  try {
+    initial = localStorage.getItem(modeKey);
   } catch {}
-  apply();
-  return function set(ids, visible) {
+  select(initial, initialProgress);
+  const ready = models.get(active)?.userData.ready;
+  function set(ids, visible) {
     for (const id of ids) visible ? hidden.delete(id) : hidden.add(id);
     apply();
     try {
       localStorage.setItem(key, JSON.stringify([...hidden]));
-      localStorage.setItem("aquarium.understory.1", "1");
+      if (active.build && ids.some((id) => shared.includes(id))) {
+        const saved = JSON.parse(localStorage.getItem(originalKey));
+        const common = new Set(Array.isArray(saved) ? saved : []);
+        for (const id of shared)
+          hidden.has(id) ? common.add(id) : common.delete(id);
+        localStorage.setItem(originalKey, JSON.stringify([...common]));
+      }
+      if (!active.build) localStorage.setItem("aquarium.understory.1", "1");
     } catch {}
-  };
+  }
+  Object.defineProperty(set, "active", { get: () => active });
+  return Object.assign(set, { select, landscapes, ready });
 }

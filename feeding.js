@@ -1,6 +1,8 @@
 import * as T from "three";
 import { pumpCurrent } from "./pump.js";
 import { waterline } from "./surface.js";
+import { floor } from "./substrate.js";
+import { front, rear } from "./dimensions.js";
 
 const capacity = 24;
 const { sin, cos } = Math;
@@ -75,18 +77,121 @@ function granule() {
   return new T.InstancedMesh(geometry, material, capacity);
 }
 
+// The photo fish and the Blender specimens expose the actual lip mesh.
+// The dragon's mouth is modelled into its skin (see point()/skin() in arowana.js).
+export function lipOffset(model) {
+  if (model.name === "Arowana")
+    return new T.Vector3(0.446, 0.006, 0).multiplyScalar(model.scale.x);
+  const lip = model.children.find((o) => o.name.endsWith("Lip"))?.geometry;
+  if (!lip) return new T.Vector3(0.326 * model.scale.x, 0, 0);
+  if (!lip.boundingBox) lip.computeBoundingBox();
+  const { min, max } = lip.boundingBox;
+  return new T.Vector3(max.x, (min.y + max.y) * 0.5, 0).multiplyScalar(
+    model.scale.x,
+  );
+}
+
+const { clamp, damp } = T.MathUtils;
+
+// Brake at jaw distance, use the pectoral fins to gain height and pivot
+// when the pellet is abeam. Turning towards it at cruising speed describes
+// an endless circle if the turn radius is greater than the remaining range.
+export function pursuePellet(s, pellet, dt, back, surface) {
+  const { p, model } = s;
+  const lip = (s.lip ??= lipOffset(model));
+  const large = model.name === "Arowana";
+  const lead = Math.min(0.55, p.distanceTo(pellet.p) * 0.35);
+  const x = pellet.p.x - p.x,
+    z = pellet.p.z - p.z;
+  const level = pellet.p.y + lead * (pellet.vy ?? 0);
+  const range = Math.hypot(x, z);
+  const yaw = Math.atan2(-z, x);
+  const error = Math.atan2(sin(yaw - s.yaw), cos(yaw - s.yaw));
+  const limit = large ? 1.48 : 3.15;
+  s.turn = damp(s.turn, clamp(error * 4.6, -limit, limit), 8, dt);
+  s.yaw += s.turn * dt;
+  const elevation = Math.atan2(level - p.y - lip.y, Math.max(0.05, range));
+  // Surface feeding raises the snout while leaving the dorsal fin submerged.
+  const pitch = Math.max(
+    elevation,
+    (large ? 0.45 : 0.66) * T.MathUtils.smoothstep(level, 2.05, 2.47) -
+      0.78 * T.MathUtils.smoothstep(range, lip.x + 0.3, lip.x + 1.7),
+  );
+  s.pitch = damp(
+    s.pitch,
+    clamp(
+      level > 2.05 ? pitch : elevation,
+      large ? -0.54 : -0.8,
+      large ? 0.54 : 0.74,
+    ),
+    5.8,
+    dt,
+  );
+  const reach = lip.x * cos(s.pitch) - lip.y * sin(s.pitch);
+  const gap = range - reach;
+  const aim = Math.max(0, cos(error));
+  const speed = Math.min(
+    s.base * (large ? 1.74 : 1.65),
+    Math.max(0, gap * 3.7),
+  );
+  s.speed = damp(s.speed, speed * aim, gap < 0.35 || aim < 0.6 ? 9 : 4.2, dt);
+  // A short backward scull makes room for the snout if the flake drifts overhead.
+  const step = dt * (s.speed * cos(s.pitch) + clamp(gap * 2.8, -0.26, 0) * aim);
+  p.x = clamp(p.x + step * cos(s.yaw), -4.2, 4.2);
+  p.z = clamp(p.z - step * sin(s.yaw), back, front - 0.31);
+  const lift = lip.x * sin(s.pitch) + lip.y * cos(s.pitch);
+  const climb = Math.max(0.45, s.base * (large ? 1.16 : 1.05));
+  const dy = clamp((level - lift - p.y) * 3.5, -climb, climb);
+  const top = waterline - (large ? 0.3 : 0.17 * model.scale.x);
+  const low = large ? -1.32 : floor(p.x, p.z) + 0.14;
+  p.y = clamp(
+    p.y + dt * dy,
+    Math.min(low, p.y + climb * dt),
+    Math.max(top, p.y - climb * dt),
+  );
+  const motion = s.motion.value;
+  const drive = Math.min(1, s.speed / s.base);
+  motion.x += dt * (large ? 4.6 + drive : 7 + 6 * drive);
+  motion.y = damp(
+    motion.y,
+    (large ? 0.135 : 0.19) + drive * (large ? 0.085 : 0.23),
+    5,
+    dt,
+  );
+  motion.z = damp(motion.z, -s.turn * (large ? 0.69 : 0.37), 6, dt);
+  motion.w += dt * (large ? 4.25 : 10);
+  model.rotation.set(
+    -s.turn * 0.068,
+    s.yaw + 0.012 * sin(motion.x),
+    s.pitch,
+    "YXZ",
+  );
+  if (dt && model.parent?.visible && p.y + lift > waterline - 0.16)
+    surface?.disturb(
+      p.x + reach * cos(s.yaw),
+      p.z - reach * sin(s.yaw),
+      large ? 0.2 : 0.14,
+      dt * (0.04 + 0.16 * s.speed + 0.16 * Math.abs(dy)),
+    );
+}
+
+// A strike opens the jaw just before contact, then closes it over the pellet.
+export function bitePose(s, t) {
+  if (s.fedUntil > t) return clamp((s.fedUntil - t - 0.43) / 0.12, 0, 1);
+  return s.gape ?? 0;
+}
+
 export function feeding(scene, rand, surface) {
   const pellets = [];
   const targets = new Map();
   const current = new T.Vector3();
-  const mouth = new T.Vector3();
   const transform = new T.Object3D();
   const color = new T.Color();
   let mesh,
     nextDrop = 0,
     nextSearch = 0;
 
-  function feed(t, portion = 12) {
+  function feed(t, portion = 12, school = [], landscape = false) {
     if (
       ![6, 12, 18].includes(portion) ||
       t < nextDrop ||
@@ -101,6 +206,7 @@ export function feeding(scene, rand, surface) {
       mesh.count = 0;
       scene.add(mesh);
     }
+    const dragon = school.find((s) => s.model.name === "Arowana" && !s.passage);
     const center = rand() * 0.96 - 0.32;
     // Guarantee a mixed handful, but vary the share and order on each throw.
     const chance = 0.15 + rand() * 0.3;
@@ -117,12 +223,23 @@ export function feeding(scene, rand, surface) {
         : flake
           ? 4.2 + rand() * 4.8
           : 0.85 + rand() ** 1.45 * 5.6;
+      const p = new T.Vector3(center + spread, waterline, 0.84 + rand() * 0.91);
+      // Scatter one long-floating flake along the upper swimmer's lane.
+      // It is still a normal pellet and another fish can intercept it.
+      if (dragon && i === slow) {
+        p.x = clamp(dragon.p.x + 1.75 * cos(dragon.yaw), -2.7, 2.7);
+        p.z = clamp(
+          dragon.p.z - 1.75 * sin(dragon.yaw),
+          landscape ? 1.1 : rear + 1.6,
+          front - 0.84,
+        );
+      }
       pellets.push({
-        p: new T.Vector3(center + spread, waterline, 0.84 + rand() * 0.91),
+        p,
         impact: t + hang + rand() * 0.46,
         hang,
         spread,
-        soak,
+        soak: dragon && i === slow ? Math.max(soak, 7.8) : soak,
         phase: rand() * Math.PI * 2,
         radius,
         shape: new T.Vector3(
@@ -144,51 +261,72 @@ export function feeding(scene, rand, surface) {
     return true;
   }
 
-  // Reserve each pellet for a nearby fish. Prefer keeping course to rapid retargeting.
+  // Match the whole handful by travel cost. Give sustained approaches
+  // priority and keep fish crossing a gate from holding unreachable targets.
   function search(t, fishes) {
-    const free = new Set(fishes);
-    const previous = new Map(targets);
-    targets.clear();
-    for (const pellet of pellets) {
-      if (t < pellet.impact + 0.22 || pellet.p.y < -1.54) continue;
-      let best,
-        score = 3.5;
-      for (const fish of free) {
-        if (fish.fedUntil > t) continue;
-        const { p, yaw } = fish;
-        const d = p.distanceTo(pellet.p);
+    const options = [];
+    for (const fish of fishes) {
+      if (fish.trip || fish.passage || fish.fedUntil > t) continue;
+      const { p, yaw, lip } = fish;
+      const large = fish.model.name === "Arowana";
+      for (const pellet of pellets) {
+        if (t < pellet.impact + 0.1) continue;
+        if (large && (pellet.p.y < -1.06 || Math.abs(pellet.p.x) > 4.45))
+          continue;
+        const dx = pellet.p.x - p.x,
+          dz = pellet.p.z - p.z;
         const ahead =
-          cos(yaw) * (pellet.p.x - p.x) - sin(yaw) * (pellet.p.z - p.z);
+          (cos(yaw) * dx - sin(yaw) * dz) / Math.max(0.01, Math.hypot(dx, dz));
+        const distance = Math.hypot(
+          Math.hypot(dx, dz) - lip.x,
+          pellet.p.y - p.y,
+        );
+        const floating = pellet.impact + pellet.soak > t;
         const cost =
-          d - 0.25 * ahead - (previous.get(fish) === pellet ? 0.8 : 0);
-        if (cost < score) {
-          score = cost;
-          best = fish;
-        }
+          distance / (0.65 + fish.base) -
+          0.47 * ahead -
+          (targets.get(fish) === pellet ? 1.32 : 0) -
+          (large && floating ? 1.8 : 0);
+        options.push({ fish, pellet, cost });
       }
-      if (best) {
-        targets.set(best, pellet);
-        free.delete(best);
-      }
+    }
+    options.sort((a, b) => a.cost - b.cost);
+    const assigned = new Set();
+    targets.clear();
+    for (const { fish, pellet } of options) {
+      if (targets.has(fish) || assigned.has(pellet)) continue;
+      targets.set(fish, pellet);
+      assigned.add(pellet);
     }
   }
 
   function update(t, dt, fishes, flow) {
     if (!pellets.length || dt <= 0) return;
     mesh.count = 0;
+    for (const fish of fishes) {
+      fish.gape = 0;
+      fish.lip ??= lipOffset(fish.model);
+      fish.mouth ??= new T.Vector3();
+      fish.mouth
+        .copy(fish.lip)
+        .applyQuaternion(fish.model.quaternion)
+        .add(fish.p);
+    }
     for (let i = pellets.length - 1; i >= 0; i--) {
       const pellet = pellets[i];
       const { p, phase, impact, sink, radius, soak, hang, shape, spin } =
         pellet;
       const age = t - impact;
+      const beforeY = p.y;
       if (age < -hang) continue;
       const falling = Math.max(0, age - soak);
       const wetness = T.MathUtils.smoothstep(age, 0, soak || 0.24);
       const level = surface?.heightAt?.(p.x, p.z) ?? waterline;
+      const bedY = floor(p.x, p.z) + radius * Math.max(0.4, shape.y * 0.75);
       if (age < 0) {
         const flight = 1 + age / hang;
         p.y = level + 0.43 * (1 - flight * flight);
-      } else {
+      } else if (pellet.settledAt == null) {
         if (!pellet.wet) {
           pellet.wet = true;
           if (scene.visible) surface?.disturb(p.x, p.z, 0.085, radius * 0.39);
@@ -214,24 +352,43 @@ export function feeding(scene, rand, surface) {
               ? sink + 0.45 * Math.exp(-falling * 8)
               : sink * (1 - Math.exp(-falling * 4));
           p.y += substep * (current.y * flow * 0.38 - speed);
+          if (p.y <= bedY) {
+            p.y = bedY;
+            pellet.settledAt = t;
+            pellet.restAngle = falling * spin;
+          }
         }
+      } else {
+        p.y = bedY;
       }
+      const restAge = pellet.settledAt != null ? t - pellet.settledAt : 0;
+      const dissolve =
+        pellet.settledAt != null
+          ? Math.max(1.8, Math.min(10, 32.5 - (pellet.settledAt - impact)))
+          : Infinity;
+      pellet.vy = falling > 0 && !pellet.settledAt ? (p.y - beforeY) / dt : 0;
       let eaten = false;
       for (const fish of fishes) {
-        if (age < 0 || fish.fedUntil > t || Math.abs(fish.p.y - p.y) > 0.48)
-          continue;
-        mouth
-          .set(0.42 * fish.model.scale.x, 0, 0)
-          .applyQuaternion(fish.model.quaternion)
-          .add(fish.p);
-        if (mouth.distanceToSquared(p) < (0.095 + radius) ** 2) {
+        if (age < 0 || fish.fedUntil > t) continue;
+        const reach =
+          (pellet.settledAt != null
+            ? 0.145
+            : fish.model.name === "Arowana"
+              ? 0.119
+              : 0.084) + radius;
+        const distance = fish.mouth.distanceTo(p);
+        fish.gape = Math.max(
+          fish.gape,
+          1 - T.MathUtils.smoothstep(distance, reach, reach + 0.19),
+        );
+        if (distance < reach) {
           fish.fedUntil = t + 0.55;
           targets.delete(fish);
           eaten = true;
           break;
         }
       }
-      if (eaten || p.y < -1.98) {
+      if (eaten || restAge >= dissolve) {
         pellets.splice(i, 1);
         for (const [fish, goal] of targets)
           if (goal === pellet) targets.delete(fish);
@@ -242,20 +399,30 @@ export function feeding(scene, rand, surface) {
       const roll =
         age < 0
           ? age * 9
-          : falling * spin + 0.25 * Math.exp(-age * 5) * sin(age * 22);
+          : pellet.settledAt != null
+            ? pellet.restAngle
+            : falling * spin + 0.25 * Math.exp(-age * 5) * sin(age * 22);
       transform.rotation.set(
-        0.16 * sin(phase + age * 3) + roll,
-        phase + age * spin * 0.32,
-        0.12 * cos(phase + age * 2) + roll * 0.64,
+        pellet.settledAt != null ? 0.1 : 0.16 * sin(phase + age * 3) + roll,
+        phase +
+          (pellet.settledAt != null ? pellet.restAngle : age * spin) * 0.32,
+        pellet.settledAt != null
+          ? 0.08
+          : 0.12 * cos(phase + age * 2) + roll * 0.64,
         "YXZ",
       );
+      const fade =
+        pellet.settledAt != null
+          ? 1 -
+            T.MathUtils.smoothstep(
+              restAge,
+              Math.max(0, dissolve - 1.5),
+              dissolve,
+            )
+          : 1;
       transform.scale
         .copy(shape)
-        .multiplyScalar(
-          radius *
-            (1 + 0.09 * wetness) *
-            T.MathUtils.smoothstep(p.y, -1.98, -1.63),
-        );
+        .multiplyScalar(radius * (1 + 0.09 * wetness) * fade);
       transform.updateMatrix();
       mesh.setMatrixAt(mesh.count, transform.matrix);
       mesh.setColorAt(
@@ -263,6 +430,7 @@ export function feeding(scene, rand, surface) {
         color.copy(pellet.tint).multiplyScalar(1 - 0.32 * wetness),
       );
     }
+    if (!pellets.length) for (const fish of fishes) fish.gape = 0;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     if (t >= nextSearch) {

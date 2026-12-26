@@ -348,11 +348,9 @@ export function ornament(parent, asset, soil) {
         0.25 * crouch,
     );
     staff.rotateX(0.03 * sin(elapsed * 1.7));
-    return { flight, rest, walk };
   }
   return {
     tick,
-    root,
     get enabled() {
       return enabled;
     },

@@ -1,4 +1,5 @@
-import { lampHeight, halfEmitter } from "./lamp.js";
+import { lampHeightUniform, halfEmitter } from "./lamp.js";
+import { lampZ, frontLampZ, tankCenter } from "./dimensions.js";
 import * as T from "three";
 
 // The strip is parallel to X. Use the existing shadowed key so leaves and
@@ -11,6 +12,7 @@ export function illuminate(part, skin, fin, state) {
   m.customProgramCacheKey = () => key + "-strip-" + skin + "-" + fin;
   m.onBeforeCompile = (s) => {
     compile(s);
+    s.uniforms.lampHeight = lampHeightUniform(part);
     // Limit hue drift on named morphs and signature markings.
     const v = state.variant ?? 0,
       id = state.type;
@@ -39,7 +41,7 @@ export function illuminate(part, skin, fin, state) {
   `,
       );
     s.fragmentShader =
-      "uniform vec3 pigmentShift; varying vec3 surfacePoint; varying vec3 restPoint;\n" +
+      "uniform float lampHeight; uniform vec3 pigmentShift; varying vec3 surfacePoint; varying vec3 restPoint;\n" +
       s.fragmentShader
         .replace(
           "#include <lights_fragment_begin>",
@@ -49,7 +51,7 @@ export function illuminate(part, skin, fin, state) {
               `
    getDirectionalLightInfo( directionalLight, directLight );
    #if UNROLLED_LOOP_INDEX == 0
-    vec3 toBar=vec3(clamp(surfacePoint.x,-${halfEmitter},${halfEmitter}),${lampHeight},0.)-surfacePoint;
+    vec3 toBar=vec3(clamp(surfacePoint.x,-${halfEmitter},${halfEmitter}),lampHeight,mix(${lampZ},${frontLampZ},smoothstep(-.5,.5,surfacePoint.z-(${tankCenter}))))-surfacePoint;
     float energy=clamp(5.4/(1.9+dot(toBar,toBar)*.31),.38,1.86);
     directLight.color*=1.+energy*.76;
    #endif`,

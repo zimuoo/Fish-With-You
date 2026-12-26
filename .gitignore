@@ -16,3 +16,8 @@ __pycache__/
 /modeling/sounds/
 /modeling/danio.png
 /modeling/skirt.png
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example

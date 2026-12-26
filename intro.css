@@ -1,0 +1,340 @@
+/* The loading scene sits below the native window controls, above the tank. */
+.starting .stock-dock .stock:not(.win-ctrl) {
+  visibility: hidden;
+}
+#intro {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  isolation: isolate;
+  user-select: none;
+  color: #fff2d1;
+  background: #052a33;
+  text-align: center;
+  --gold: #ffdb8d;
+  --koi: url("/intro/butterfly.webp") 0 0 / 2400% 100% no-repeat;
+  --progress: 0;
+}
+#intro picture,
+#intro picture img,
+#intro::after,
+.plankton {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#intro picture img {
+  object-fit: cover;
+  animation: immerse 12s ease-out infinite alternate;
+}
+#intro::after {
+  content: "";
+  background: linear-gradient(transparent 65%, #00141eb0);
+}
+.plankton i {
+  position: absolute;
+  border-radius: 50%;
+  background: #ffedb5;
+  box-shadow: 0 0 5px 1px #ffc960a6;
+  animation: drift linear infinite;
+}
+#intro-title,
+.intro-footer {
+  position: absolute;
+  left: 50%;
+  z-index: 1;
+  margin: 0;
+}
+#intro-title {
+  top: 42%;
+  transform: translate(-50%, -50%);
+  width: min(38vw, 53vh);
+  font:
+    500 clamp(12px, 1.1vw, 22px) Georgia,
+    "Times New Roman",
+    serif;
+  text-shadow: 0 2px 9px #00212c;
+  animation: surface 1.25s cubic-bezier(0.18, 0.72, 0.2, 1) both;
+}
+#intro-title img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 4px 8px #001c277a);
+}
+#intro-title span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  letter-spacing: 0.43em;
+  padding-left: 0.43em;
+}
+#intro-title span::before,
+#intro-title span::after {
+  content: "";
+  width: 14%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold));
+}
+#intro-title span::after {
+  transform: rotate(180deg);
+}
+.intro-footer {
+  width: clamp(300px, 46vw, 720px);
+  max-width: 78vw;
+  transform: translateX(-50%);
+  bottom: max(8%, calc(env(safe-area-inset-bottom) + 18px));
+  font-size: clamp(14px, 1vw, 18px);
+  text-shadow: 0 1px 5px #001019;
+}
+.tide {
+  position: relative;
+  height: 3px;
+  background: #bddeda40;
+  box-shadow: 0 1px 5px #00141e80;
+}
+.tide::before,
+.tide::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--gold);
+  box-shadow:
+    0 0 0 2px #082734,
+    0 0 0 3px #ebcc87b3;
+  z-index: 1;
+}
+.tide::before {
+  left: 0;
+}
+.tide::after {
+  left: 100%;
+}
+.current,
+.current::before {
+  height: 100%;
+  transition: transform 0.48s cubic-bezier(0.21, 0.65, 0.31, 1);
+}
+.current {
+  transform: translateX(calc((var(--progress) - 1) * 100%));
+}
+.current::before {
+  content: "";
+  display: block;
+  transform: scaleX(var(--progress));
+  transform-origin: right;
+  background: linear-gradient(90deg, #e3af54, var(--gold) 75%, #fffeeb);
+  box-shadow: 0 0 10px #ffc052bf;
+}
+.current::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: white;
+  box-shadow:
+    0 0 7px 3px #fff6c9,
+    0 0 22px 8px #ffc858b3;
+  animation: glimmer 1.4s ease-in-out infinite alternate;
+}
+.fry {
+  position: absolute;
+  width: clamp(42px, 3.8vw, 66px);
+  aspect-ratio: 2;
+  right: 0;
+  bottom: 11px;
+  transform: translateX(50%);
+  background: var(--koi);
+  filter: drop-shadow(0 0 5px #ffce6b8c);
+  animation:
+    stroke 1.3s steps(24) infinite,
+    swim 2.5s ease-in-out infinite alternate;
+}
+.intro-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 16px;
+  letter-spacing: 0.22em;
+}
+.percent {
+  font:
+    1.15em Georgia,
+    serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0.08em;
+}
+#intro.failed .intro-caption {
+  justify-content: center;
+  letter-spacing: 0.08em;
+}
+#intro.failed .tide,
+#intro.failed .percent {
+  display: none;
+}
+#intro button {
+  margin-top: 16px;
+  padding: 0 28px;
+  min-height: 44px;
+  background: #032831d9;
+  border: 1px solid var(--gold);
+  border-radius: 4px;
+  letter-spacing: 0.15em;
+}
+#intro button:hover,
+#intro button:focus-visible {
+  background: #fae1aa;
+  color: #06212a;
+  outline: 2px solid #ffffffc9;
+  outline-offset: 4px;
+}
+@keyframes immerse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.055);
+  }
+}
+@keyframes surface {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 18px));
+  }
+}
+@keyframes drift {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(var(--sway), -34vh, 0);
+  }
+}
+@keyframes stroke {
+  to {
+    background-position-x: calc(100% * 24 / 23);
+  }
+}
+@keyframes swim {
+  from {
+    transform: translate(50%, 3px) rotate(4deg);
+  }
+  to {
+    transform: translate(50%, -4px) rotate(-7deg);
+  }
+}
+@keyframes glimmer {
+  from {
+    opacity: 0.55;
+  }
+}
+.intro-shoal {
+  position: absolute;
+  top: 68%;
+  left: 18%;
+  width: clamp(105px, 14vw, 240px);
+  height: 6%;
+  opacity: 0;
+  animation: passing 14s -4s linear infinite;
+  filter: sepia(0.9) hue-rotate(131deg) brightness(1.1);
+}
+.intro-shoal i {
+  position: absolute;
+  aspect-ratio: 2;
+  background: var(--koi);
+  animation: stroke 1s steps(24) infinite;
+}
+#intro-title::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  aspect-ratio: 3;
+  z-index: 1;
+  background: linear-gradient(
+      112deg,
+      transparent 40%,
+      #fffbdeeb 50%,
+      transparent 60%
+    )
+    100% 0 / 320% 100%;
+  -webkit-mask: url("/intro/title.webp") center / contain no-repeat;
+  mask: url("/intro/title.webp") center / contain no-repeat;
+  animation: gleam 6s 0.4s infinite;
+}
+@keyframes gleam {
+  0% {
+    background-position: 100% 0;
+    opacity: 0.4;
+  }
+  40%,
+  100% {
+    background-position: 0 0;
+    opacity: 1;
+  }
+}
+@keyframes passing {
+  25%,
+  70% {
+    opacity: 0.36;
+  }
+  to {
+    transform: translate3d(51vw, -8vh, 0);
+  }
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .intro-shoal {
+    left: -5%;
+    top: 69%;
+  }
+  #intro picture img {
+    object-position: center 39%;
+  }
+  #intro-title {
+    width: min(75vw, 52vh);
+    top: 41%;
+    font-size: clamp(12px, 2.8vw, 17px);
+  }
+  .intro-footer {
+    width: 76vw;
+  }
+}
+@media (max-height: 500px) {
+  .intro-footer {
+    bottom: max(5%, env(safe-area-inset-bottom));
+  }
+  .intro-caption {
+    margin-top: 10px;
+  }
+  #intro-title {
+    top: 42%;
+  }
+  #intro.failed #intro-title {
+    top: 33%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #intro picture img,
+  #intro *,
+  #intro *::before,
+  #intro *::after {
+    animation: none;
+    transition: none;
+  }
+}

@@ -1,22 +1,41 @@
-import { depth, front, depthScale } from "./dimensions.js";
+import {
+  tankDepth as depth,
+  front,
+  depthScale,
+  rear,
+  tankCenter,
+} from "./dimensions.js";
 import * as T from "three";
 
-// Narrow at the rear, widening towards the front glass.
-export function clearing(x, z) {
-  const axis = 0.77 + 0.33 * Math.sin(3 * z + 0.5);
-  return Math.abs(x - axis) - (0.36 + 0.56 * z + 0.14 * Math.sin(6 * z));
-}
 export const glassY = -2.79;
-let hasSoil = true;
+let hasSoil = true,
+  landscaped = false,
+  levelCourt = false;
 export function setSoil(visible) {
   hasSoil = visible;
 }
 export function floor(x, z) {
   if (!hasSoil) return glassY;
+  const bed = bedHeight(x, z);
+  return bed + (landscaped ? bankLift(x, z, bed, levelCourt) : 0);
+}
+// Match the paving datum in modeling/laojun_court.py. Blend only behind
+// the stair, so substrate, rooting positions and ground animals agree.
+function bankLift(x, z, bed, flat) {
+  if (flat) {
+    const target =
+      -1.9 + 0.008 * Math.sin(3 * x + z) + 0.006 * Math.cos(5 * z - x);
+    return (target - bed) * T.MathUtils.smoothstep(z, -0.46, 0.96);
+  }
+  const edge = T.MathUtils.smoothstep(Math.abs(x), 1.18, 1.81);
+  const shore = T.MathUtils.smoothstep(z, 0.05, 1.24);
+  return shore * (0.085 + edge * 0.39);
+}
+function bedHeight(x, z) {
   const bank = 1 - Math.exp(-0.54 * (x - 0.52) ** 2);
   return (
     -2.33 +
-    (2 - z / depthScale) * (0.069 + 0.092 * bank) +
+    (2 - Math.max(-front, z) / depthScale) * (0.069 + 0.092 * bank) +
     0.052 * bank +
     0.026 * Math.sin(2.6 * x + z) +
     0.014 * Math.cos(6 * x - 3 * z) +
@@ -25,10 +44,9 @@ export function floor(x, z) {
 }
 
 // Modulate only the key light. Three still applies its shadow map and BRDF.
-export function bottomLight(shader, time) {
-  shader.uniforms.poolTime = time;
+export function bottomLight(shader) {
   shader.fragmentShader =
-    "uniform float poolTime; varying vec3 bedPoint;\n" +
+    "varying vec3 bedPoint;\n" +
     shader.fragmentShader.replace(
       "#include <lights_fragment_begin>",
       T.ShaderChunk.lights_fragment_begin.replace(
@@ -41,11 +59,7 @@ export function bottomLight(shader, time) {
  float focus=exp(-dot(r,r));
  vec2 side=(bed-vec2(-2.54,1.27))/vec2(.94,.69);
  float fringe=exp(-dot(side,side));
- float phase=poolTime*.57;
- float a=sin(bed.x*5.+phase+1.7*sin(bed.y*6.-phase));
- float b=cos(bed.y*7.+a+phase*.73);
- float ripple=pow(max(0.,1.-abs(a+b)),4.);
- float gain=(focus*6.8+fringe*2.8)*(.89+.24*a+.74*ripple);
+ float gain=focus*6.8+fringe*2.8;
  directLight.color*=1.+gain*(1.-smoothstep(-2.,-.95,bedPoint.y));
  #endif
  `,
@@ -53,7 +67,8 @@ export function bottomLight(shader, time) {
     );
 }
 
-export function substrate(scene, time) {
+export function substrate(scene) {
+  const heightAt = bedHeight;
   let seed = 1329;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const material = new T.MeshStandardMaterial({ roughness: 0.88 });
@@ -79,7 +94,7 @@ export function substrate(scene, time) {
  diffuseColor.rgb*=.81+.37*grit;
  `,
       );
-    bottomLight(s, time);
+    bottomLight(s);
   };
   // Rounded but not perfectly spherical, with a smooth surface normal.
   const shape = new T.IcosahedronGeometry(1, 1);
@@ -102,6 +117,9 @@ export function substrate(scene, time) {
       T.SRGBColorSpace,
     );
     c.multiplyScalar(exposure);
+    x = T.MathUtils.clamp(x, -4.945, 4.945);
+    z = T.MathUtils.clamp(z, rear + 0.055, front - 0.055);
+    if (y < glassY + 0.055) return;
     pellets.push({ x, y, z, size, c });
   };
   // Staggered packing with local displacement. A darker course fills the interstices.
@@ -109,25 +127,31 @@ export function substrate(scene, time) {
     for (let i = 0; i < 182; i++) {
       const x = -4.95 + (i + 0.5 * (j % 2) + 0.55 * (random() - 0.5)) * 0.0545;
       const z = front - 0.047 - j * 0.048 + 0.027 * (random() - 0.5);
-      const y = floor(x, z);
+
+      const y = heightAt(x, z);
       add(x, y + 0.037 * (random() - 0.5), z, 1);
       if (z > 0.24) add(x + 0.015, y - 0.034, z - 0.019, 0.34);
     }
   for (const face of [true, false]) {
     const width = face ? 10 : depth;
     for (let i = 0; i < Math.floor((width - 0.05) / 0.054); i++) {
-      const u = 0.05 + i * 0.054 - width / 2;
+      const u = 0.05 + i * 0.054 - width / 2 + (face ? 0 : tankCenter);
       for (const sign of [-1, 1]) {
-        const top = floor(
+        const top = heightAt(
           face ? u : sign * 4.95,
-          face ? sign * (front - 0.05) : u,
+          face ? tankCenter + sign * (depth / 2 - 0.05) : u,
         );
         for (let j = 0; j < 32; j++) {
           const y = top - 0.024 - j * 0.046 + 0.035 * (random() - 0.5);
           if (y < -2.786) break;
           const v = u + 0.027 * (j % 2) + 0.037 * (random() - 0.5);
-          const edge = sign * (face ? front - 0.048 : 4.952);
+          const edge =
+            (face ? tankCenter : 0) + sign * (face ? depth / 2 - 0.048 : 4.952);
           const p = edge - sign * random() * 0.012;
+          if (!face) {
+            // Stagger a second packed course against each side pane.
+            add(p - sign * 0.029, y - 0.021, v + 0.026, 0.22);
+          }
           add(
             face ? v : p,
             y,
@@ -153,22 +177,66 @@ export function substrate(scene, time) {
     mesh.setColorAt(i, c);
   });
   scene.add(mesh);
-  const bed = new T.BoxGeometry(9.89, 1, 3.89, 96, 1, 48);
+  const bed = new T.BoxGeometry(9.89, 1, depth - 0.11, 96, 1, 110).translate(
+    0,
+    0,
+    tankCenter,
+  );
   const vertices = bed.attributes.position;
   for (let i = 0; i < vertices.count; i++) {
     vertices.setY(
       i,
       vertices.getY(i) < 0
-        ? -2.8
-        : floor(vertices.getX(i), vertices.getZ(i)) - 0.034,
+        ? glassY
+        : heightAt(vertices.getX(i), vertices.getZ(i)) - 0.034,
     );
   }
   bed.computeVertexNormals();
   scene.add(
     new T.Mesh(
       bed,
-      new T.MeshStandardMaterial({ color: 0x100e0c, roughness: 1 }),
+      new T.MeshStandardMaterial({
+        color: 0x100e0c,
+        roughness: 1,
+        side: T.DoubleSide,
+      }),
     ),
   );
+  // Redistribute the upper courses while leaving the base against the glass.
+  const originalY = new Float32Array(mesh.count);
+  const lift = new Float32Array(mesh.count);
+  const courtLift = new Float32Array(mesh.count);
+  for (let i = 0; i < mesh.count; i++) {
+    const p = mesh.instanceMatrix.array,
+      k = i * 16 + 12;
+    const x = p[k],
+      y = p[k + 1],
+      z = p[k + 2];
+    originalY[i] = y;
+    const bed = bedHeight(x, z);
+    const weight = T.MathUtils.smoothstep(y, glassY, bed - 0.05);
+    lift[i] = bankLift(x, z, bed, false) * weight;
+    courtLift[i] = bankLift(x, z, bed, true) * weight;
+  }
+  mesh.setLandscape = (enabled, flat = false) => {
+    levelCourt = flat;
+    const offsets = flat ? courtLift : lift;
+    landscaped = enabled;
+    for (let i = 0; i < mesh.count; i++)
+      mesh.instanceMatrix.array[i * 16 + 13] =
+        originalY[i] + (enabled ? offsets[i] : 0);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.boundingSphere = null;
+    for (let i = 0; i < vertices.count; i++) {
+      if (vertices.getY(i) === Math.fround(glassY)) continue;
+      const x = vertices.getX(i),
+        z = vertices.getZ(i);
+      const bed = bedHeight(x, z);
+      vertices.setY(i, bed + (enabled ? bankLift(x, z, bed, flat) : 0) - 0.034);
+    }
+    vertices.needsUpdate = true;
+    bed.computeVertexNormals();
+    bed.computeBoundingSphere();
+  };
   return mesh;
 }

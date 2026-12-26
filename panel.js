@@ -21,7 +21,13 @@ import {
   Maximize2,
   createElement,
 } from "lucide";
-import { species, order, initialShrimp, dragonColors, dragonColor } from "./catalog.js";
+import {
+  species,
+  order,
+  initialShrimp,
+  dragonColors,
+  dragonColor,
+} from "./catalog.js";
 import "./panel.css";
 const key = "aquarium.stock.1";
 export function readStock() {
@@ -46,6 +52,7 @@ export function setupPanel(
   refresh,
   algae,
   changeDecor,
+  syncHabitat,
   monkey,
   flyOnce,
 ) {
@@ -117,8 +124,8 @@ export function setupPanel(
   dialog.innerHTML = `<header><div><h2 id="stockTitle">鱼缸设置</h2><small></small></div><button aria-label="关闭面板" class="close"></button></header>
   <div class="workspace"><aside aria-label="设置分类"></aside>
   <div class="pages">
-  <div id="tank" class="page"><h3>观赏设置</h3><div class="controls"></div><h3>循环泵</h3><div class="pump" role="group" aria-label="循环泵流量"></div><div class="hint">流量会影响水面波纹、水草摆动和泵声。</div>
-  <div class="gas"><strong>CO₂ 细化器</strong><button class="gas-view">细化器特写</button><button role="switch" aria-label="二氧化碳供气" class="gas-valve"></button></div></div>
+  <div id="tank" class="page"><h3>缸体环境</h3><div class="environments pump" role="group" aria-label="缸体环境"></div><div class="eco-panel" hidden><div class="eco-head">生态区</div><div class="eco-zones" role="group" aria-label="生态区"></div></div><h3>观赏设置</h3><div class="controls"></div><div class="water-kit"><h3>循环泵</h3><div class="pump" role="group" aria-label="循环泵流量"></div><div class="hint">流量会影响水面波纹、枝叶与水草摆动和泵声。</div>
+  <div class="gas"><strong>CO₂ 细化器</strong><button class="gas-view">细化器特写</button><button role="switch" aria-label="二氧化碳供气" class="gas-valve"></button></div></div></div>
   <div id="decor" class="page" hidden>
     <div class="decor-head"><h3>装饰</h3><button class="restore">全部恢复</button></div>
     <div class="hint">关闭即可移除，再次开启可放回原处。设置自动保存。</div>
@@ -318,7 +325,7 @@ export function setupPanel(
     dialog.close();
     inspectCo2();
   };
-  const pumpRow = find(".pump");
+  const pumpRow = find(".water-kit .pump");
   const speeds = ["关", "柔和", "标准", "强劲"].map((name, i) => {
     const button = document.createElement("button");
     button.textContent = name;
@@ -374,7 +381,7 @@ export function setupPanel(
       valve.setAttribute("aria-checked", "false");
     } else showGas();
     find("#tank .hint").textContent = present("pump")
-      ? "流量会影响水面波纹、水草摆动和泵声。"
+      ? "流量会影响水面波纹、枝叶与水草摆动和泵声。"
       : "循环泵已移除，可在「装饰」中恢复。";
   }
   function applyDecor(ids, on) {
@@ -396,7 +403,16 @@ export function setupPanel(
       find(group).append(btn);
     }
   }
-  find(".restore").onclick = () => applyDecor([...toggles.keys()], true);
+  find(".restore").onclick = () => {
+    if (changeDecor.active.hidden)
+      changeDecor(changeDecor.active.hidden, false);
+    applyDecor(
+      [...toggles.keys()].filter(
+        (id) => !changeDecor.active.hidden?.includes(id),
+      ),
+      true,
+    );
+  };
   find(".all-plants").onclick = () =>
     applyDecor(
       Object.keys(plants),
@@ -404,8 +420,55 @@ export function setupPanel(
         (id) => present(id) && (id !== "moss" || present("wood")),
       ),
     );
-  paintDecor();
-
+  const row = find(".environments");
+  const ecoPanel = find(".eco-panel");
+  const ecoRow = find(".eco-zones");
+  const planted =
+    changeDecor.landscapes.find((p) => !p.build) ?? changeDecor.landscapes[0];
+  const ecoZones = changeDecor.landscapes.filter((p) => p.build);
+  let lastEcoId = changeDecor.active.build
+    ? changeDecor.active.id
+    : ecoZones[0]?.id;
+  function selectEnvironment(id) {
+    if (!id || changeDecor.active.id === id) return;
+    changeDecor.select(id);
+    if (changeDecor.active.build) lastEcoId = changeDecor.active.id;
+    syncHabitat();
+    update();
+    paintEnvironment();
+    redraw();
+  }
+  const plantedBtn = document.createElement("button");
+  plantedBtn.dataset.mode = "planted";
+  plantedBtn.textContent = "草缸";
+  plantedBtn.onclick = () => selectEnvironment(planted.id);
+  row.append(plantedBtn);
+  const ecoBtn = document.createElement("button");
+  ecoBtn.dataset.mode = "eco";
+  ecoBtn.textContent = "生态缸";
+  ecoBtn.disabled = ecoZones.length === 0;
+  ecoBtn.onclick = () => selectEnvironment(lastEcoId ?? ecoZones[0]?.id);
+  row.append(ecoBtn);
+  for (const place of ecoZones) {
+    const button = document.createElement("button");
+    button.dataset.id = place.id;
+    button.textContent = place.title;
+    button.onclick = () => selectEnvironment(place.id);
+    ecoRow.append(button);
+  }
+  function paintEnvironment() {
+    const isEco = !!changeDecor.active.build;
+    plantedBtn.setAttribute("aria-pressed", String(!isEco));
+    ecoBtn.setAttribute("aria-pressed", String(isEco));
+    ecoPanel.hidden = !isEco || ecoZones.length === 0;
+    for (const b of ecoRow.children)
+      b.setAttribute(
+        "aria-pressed",
+        String(b.dataset.id === changeDecor.active.id),
+      );
+    paintDecor();
+  }
+  paintEnvironment();
   document.body.append(dialog);
   nav.addEventListener("click", (e) => {
     if (e.target.closest("button")) dialog.close();
@@ -422,7 +485,8 @@ export function setupPanel(
       while (saved.length < 31) saved.push(0);
       saved.push(2, 1);
     }
-    if (Array.isArray(saved) && saved.length === 33) saved.push(...initialShrimp);
+    if (Array.isArray(saved) && saved.length === 33)
+      saved.push(...initialShrimp);
     if (Array.isArray(saved) && saved.length === 37) saved.push(0);
     if (Array.isArray(saved) && saved.length === 38) saved.push(0);
     if (
@@ -477,7 +541,8 @@ export function setupPanel(
     try {
       const stock = school.snapshot();
       if (delta > 0 && species[i][0] === "Arowana")
-        status.textContent += " · " + dragonColors[dragonColor(stock.looks[i].at(-1).variant)];
+        status.textContent +=
+          " · " + dragonColors[dragonColor(stock.looks[i].at(-1).variant)];
       localStorage.setItem(key, JSON.stringify(stock));
     } catch {
       status.textContent += "，仅本次有效";
@@ -488,8 +553,10 @@ export function setupPanel(
     const [id, name] = species[i];
     const row = document.createElement("article");
     row.dataset.id = i;
-    const thumbnail = id === "Turtle" ? "Turtle-icon.png" :
-      id + (id === "Arowana" ? ".png" : ".webp");
+    const thumbnail =
+      id === "Turtle"
+        ? "Turtle-icon.png"
+        : id + (id === "Arowana" ? ".png" : ".webp");
     row.innerHTML = `<button class="preview" aria-label="查看${name}特写"><img src="${import.meta.env.BASE_URL}fish/${thumbnail}" alt="">${name}</button><button class="minus" aria-label="移除${name}">−</button><output>${0}</output><button class="plus" aria-label="添加${name}">＋</button>`;
     row.querySelector(".preview").onclick = () => {
       dialog.close();

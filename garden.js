@@ -1,7 +1,7 @@
 import { shoot, bendBlade, leafSurface } from "./foliage.js";
 import { pumpCurrent } from "./pump.js";
 import { waterline } from "./surface.js";
-import { depthScale, front } from "./dimensions.js";
+import { front, rear } from "./dimensions.js";
 import * as T from "three";
 
 export function garden(scene, floor, wake, light, time) {
@@ -11,7 +11,7 @@ export function garden(scene, floor, wake, light, time) {
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const dummy = new T.Object3D();
   for (const red of [false, true]) {
-    const count = red ? 137 : 396;
+    const count = red ? 225 : 560;
     const plants = new T.InstancedMesh(
       shoot(red ? "red" : "green"),
       new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
@@ -27,7 +27,7 @@ export function garden(scene, floor, wake, light, time) {
         opacity: 0.64,
         depthWrite: false,
       }),
-      red ? 16 : 74,
+      red ? 22 : 90,
     );
     bubbles.frustumCulled = false;
     bubbles.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -35,22 +35,39 @@ export function garden(scene, floor, wake, light, time) {
       const r = Math.sqrt(rand()),
         a = rand() * Math.PI * 2;
       const side = i % 3 ? 1 : -1;
+      const deepAccent = red ? i >= 137 : i >= 396;
       const x = red
-        ? side * (2.05 + 1.33 * r * Math.cos(a)) - 0.32
-        : -0.31 + 1.94 * r * Math.cos(a);
-      // Keep the moving leaf tips clear of the arch and its rear-facing forks.
+        ? deepAccent
+          ? side * (1.85 + 1.65 * r * Math.cos(a)) - 0.15
+          : side * (2.05 + 1.33 * r * Math.cos(a)) - 0.32
+        : deepAccent
+          ? side * (2.65 + 1.55 * r * Math.cos(a))
+          : -0.25 + 2.35 * r * Math.cos(a);
+      // Migrate the main green canopy deeper behind the wood and frame the relocated wood with red clusters.
       const z = red
-        ? depthScale * (0.39 + 0.38 * r * Math.sin(a))
-        : -1.84 +
-          0.49 * r * Math.sin(a) -
-          0.38 * T.MathUtils.smoothstep(x, -0.55, 1.15);
-      const y = floor(x, z);
+        ? deepAccent
+          ? -4.95 + 1.1 * r * Math.sin(a)
+          : -1.15 + 0.65 * r * Math.sin(a)
+        : deepAccent
+          ? -6.15 + 1.25 * r * Math.sin(a)
+          : -5.8 +
+            1.35 * r * Math.sin(a) -
+            0.45 * T.MathUtils.smoothstep(x, -0.55, 1.15);
+      const cx = T.MathUtils.clamp(x, -4.72, 4.72);
+      const cz = T.MathUtils.clamp(z, rear + 0.35, front - 0.45);
+      const y = floor(cx, cz);
       const top = red
-        ? -0.79 - 0.64 * r * r + 0.24 * rand() + 0.11 * Math.sin(5 * x)
-        : 2.18 - 0.94 * r * r + 0.14 * rand() + 0.07 * Math.sin(x * 3.7);
-      const height = top - y;
+        ? (deepAccent ? -0.42 : -0.79) -
+          0.64 * r * r +
+          0.24 * rand() +
+          0.11 * Math.sin(5 * cx)
+        : (deepAccent ? 1.85 : 2.18) -
+          0.94 * r * r +
+          0.14 * rand() +
+          0.07 * Math.sin(cx * 3.7);
+      const height = Math.max(0.35, top - y);
       const w = 0.74 + 0.52 * rand();
-      dummy.position.set(x, y - 0.02, z);
+      dummy.position.set(cx, y - 0.02, cz);
       dummy.scale.set(w, height, w);
       dummy.rotation.set(
         0.045 * (rand() - 0.5),
@@ -184,7 +201,7 @@ export function garden(scene, floor, wake, light, time) {
         position.x += dt * (flow * current.x + 0.062 * Math.sin(phase));
         position.z += dt * (flow * current.z + 0.04 * Math.cos(phase * 0.82));
         position.x = T.MathUtils.clamp(position.x, -4.95, 4.95);
-        position.z = T.MathUtils.clamp(position.z, 0.05 - front, front - 0.05);
+        position.z = T.MathUtils.clamp(position.z, rear + 0.05, front - 0.05);
         position.y += dt * (0.38 + 18 * radius) * Math.min(1, pearl.age * 5);
         size *= 1 + 0.08 * Math.min(1, pearl.age);
         if (position.y + size >= waterline) {

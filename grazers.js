@@ -21,7 +21,7 @@ export const isGrazer = (type) =>
   type === snail || type === eater || isShrimp(type);
 
 // The midrib is also the contact path. A rolled leaf tip touches the front pane.
-export function leafRoute(side) {
+function leafRoute(side) {
   const x = side * 2.92;
   const curve = new T.CatmullRomCurve3(
     [
@@ -343,7 +343,7 @@ function place(obj, { p, f, n, b }, angle) {
   obj.quaternion.setFromRotationMatrix(basis.makeBasis(f, n, b));
   obj.rotateY(angle);
 }
-export function crawl(obj, route, t) {
+function crawl(obj, route, t) {
   // Reverse only when the foot has come to a stop.
   const phase = (t * 2 * PI) / 126;
   const s = 0.5 - 0.5 * cos(phase);
@@ -379,7 +379,7 @@ function scrape(u, start, seconds, count, grip) {
 
 // Mirror each circuit. The local X axis follows the head and local Y points
 // away from the feeding surface. The mouth is the anchor even during turns.
-export function wipe(obj, t, index) {
+function wipe(obj, t, index) {
   const time = t * (1 + 0.038 * (index % 4)) + index * 45.836;
   const u = time % 60,
     side = Math.floor(time / 60) % 2 ? -1 : 1;
@@ -611,7 +611,6 @@ export function residents(scene, assets, fish, wake, algae, surface) {
   }
   return Object.assign(tick, {
     feed: fish.feed,
-    foodCount: fish.foodCount,
     add,
     remove,
     counts,

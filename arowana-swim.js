@@ -1,12 +1,27 @@
 import { MathUtils, Vector3 } from "three";
-import { front } from "./dimensions.js";
+import { front, rear } from "./dimensions.js";
+import { pursuePellet } from "./feeding.js";
 import { waterline } from "./surface.js";
 
 const { sin, cos, atan2, hypot, abs } = Math;
 const { clamp, damp } = MathUtils;
 
 // Long cruising passes with room for the rear fins to follow a banked U-turn.
-export function cruiseArowana(s, t, dt, fishes, surface, pellet) {
+export function cruiseArowana(
+  s,
+  t,
+  dt,
+  fishes,
+  surface,
+  pellet,
+  backLimit = 0.45,
+) {
+  const target = pellet?.isVector3 ? { p: pellet } : pellet;
+  if (target && target.p.y > -1.06) {
+    pursuePellet(s, target, dt, backLimit, surface);
+    s.pass = cos(s.yaw) > 0 ? 1 : -1;
+    return;
+  }
   const { p, phase, model, base } = s;
   const length = model.scale.x;
   const nose = 0.42 * length;
@@ -14,30 +29,28 @@ export function cruiseArowana(s, t, dt, fishes, surface, pellet) {
     fz = -sin(s.yaw);
   const a = t * 0.42 + phase;
   const stroke = (0.5 + 0.5 * sin(2.9 * a + 0.8 * sin(a))) ** 2;
+  const midZ = (backLimit + front) * 0.5;
+  const halfSpan = Math.max(0.55, (front - backLimit) * 0.36);
   s.pass ??= fx > 0 ? 1 : -1;
-  s.lane ??= p.z > 1.7 ? 1 : -1;
+  s.lane ??= p.z > midZ ? 1 : -1;
+  s.laneTarget ??= midZ + s.lane * halfSpan;
   if (p.x * s.pass > 2.57 + 0.19 * sin(a)) {
     s.pass *= -1;
-    s.lane = p.z > 1.7 ? -1 : 1;
+    s.lane = p.z > midZ ? -1 : 1;
+    s.laneTarget =
+      backLimit < 0
+        ? backLimit + 0.7 + Math.random() * (front - backLimit - 1.35)
+        : midZ + s.lane * halfSpan;
   }
   let dx = s.pass;
-  let dz = 1.72 + s.lane * 0.55 + 0.12 * cos(a) - p.z;
+  let dz =
+    (backLimit < 0 ? s.laneTarget : midZ + s.lane * halfSpan) +
+    0.12 * cos(a) -
+    p.z;
   // A depth cycle takes several crossings. Each fish has its own tempo.
   const cycle = phase + t * (0.135 + 0.023 * cos(phase));
   const level = 0.52 + 1.47 * sin(cycle + 0.32 * sin(a)) + 0.12 * cos(a);
   let dy = (level - p.y) * 0.86;
-  // Ignore pellets already behind the jaw rather than spinning in place.
-  const feeding =
-    pellet &&
-    pellet.y > -1.1 &&
-    abs(pellet.x) < 4.45 &&
-    (pellet.x - p.x) * fx + (pellet.z - p.z) * fz > nose * 0.69;
-  if (feeding) {
-    dx = pellet.x - p.x;
-    dz = pellet.z - p.z;
-    dy = atan2(pellet.y - p.y, hypot(dx, dz));
-    s.pass = fx > 0 ? 1 : -1;
-  }
   let traffic = 0;
   for (const other of fishes) {
     if (other === s) continue;
@@ -55,20 +68,16 @@ export function cruiseArowana(s, t, dt, fishes, surface, pellet) {
           (long ? 1.13 : 0.76),
     );
     traffic += near;
-    if (!feeding) {
-      dz += near * side * fx;
-      dx -= near * side * fz;
-      if (long && abs(side) < 0.38)
-        dy +=
-          near *
-          (y === 0 ? Math.sign(phase - other.phase) : Math.sign(y)) *
-          0.65;
-      dy += near * y * 1.3;
-    }
+    dz += near * side * fx;
+    dx -= near * side * fz;
+    if (long && abs(side) < 0.38)
+      dy +=
+        near * (y === 0 ? Math.sign(phase - other.phase) : Math.sign(y)) * 0.65;
+    dy += near * y * 1.3;
   }
   // Steer at the snout, not the centre, to clear the glass before turning.
   const tip = p.z + fz * (nose + 0.23);
-  dz += 1.6 * (clamp(tip, 0.83, front - 0.34) - tip);
+  dz += 1.6 * (clamp(tip, backLimit + 0.38, front - 0.34) - tip);
   const aheadX = p.x + fx * (nose + 0.55);
   dx += 2.5 * (clamp(aheadX, -4.25, 4.25) - aheadX);
   const delta = atan2(-dz, dx) - s.yaw;
@@ -76,15 +85,15 @@ export function cruiseArowana(s, t, dt, fishes, surface, pellet) {
   s.turn = damp(s.turn, clamp(err * 2.4, -1.18, 1.18), 4.2, dt);
   s.yaw += s.turn * dt;
   const bank = abs(s.turn);
-  const desired = base * (feeding ? 1.43 : 0.91 + 0.32 * stroke);
+  const desired = base * (0.91 + 0.32 * stroke);
   s.speed = damp(
     s.speed,
     desired / (1 + 0.25 * bank + 0.26 * traffic),
     2.3,
     dt,
   );
-  const tilt = feeding ? 0.52 : 0.36;
-  s.pitch = damp(s.pitch, clamp(dy, -tilt, tilt), feeding ? 5 : 2.2, dt);
+  const tilt = 0.42;
+  s.pitch = damp(s.pitch, clamp(dy, -tilt, tilt), 2.2, dt);
   const step = dt * s.speed;
   p.x += step * cos(s.yaw) * cos(s.pitch);
   p.z -= step * sin(s.yaw) * cos(s.pitch);
@@ -100,7 +109,7 @@ export function cruiseArowana(s, t, dt, fishes, surface, pellet) {
     surface.disturb(p.x + nose * fx, p.z + nose * fz, 0.2, step * 0.18);
 
   const m = s.motion.value;
-  m.x += dt * (3.4 + stroke + 0.85 * bank + (feeding ? 1 : 0));
+  m.x += dt * (3.4 + stroke + 0.85 * bank);
   m.y = damp(m.y, 0.12 + 0.105 * stroke + 0.055 * bank, 4, dt);
   m.z = damp(m.z, -0.75 * s.turn, 5.5, dt);
   m.w += dt * (4 + 0.25 * stroke);
@@ -122,7 +131,7 @@ const sections = [
   [-0.535, 0.096, 0.04],
 ];
 
-function envelope(fish) {
+function envelope(fish, backLimit, grotto) {
   const {
     model,
     motion: { value: m },
@@ -162,8 +171,11 @@ function envelope(fish) {
       height = size * (h + 0.022);
     box.left = Math.max(box.left, -4.93 + width - q.x);
     box.right = Math.min(box.right, 4.93 - width - q.x);
-    // The frontmost point of the bogwood is at z=0.414.
-    box.back = Math.max(box.back, 0.45 + width - q.z);
+    // Keep clear of the bogwood (or temple gate in landscape mode).
+    const bank = grotto
+      ? MathUtils.clamp(-0.61 - 0.36 * (fish.p.x + q.x), backLimit, 0.94)
+      : backLimit;
+    box.back = Math.max(box.back, bank + width - q.z);
     box.front = Math.min(box.front, front - 0.025 - width - q.z);
     box.bottom = Math.max(box.bottom, -1.75 + height - q.y);
     // The barbels sit above the mouth but are much thinner than the head.
@@ -221,23 +233,28 @@ function separate(a, b) {
     best = 0.25;
   }
   const amount = 1 / Math.sqrt(best) - 1;
-  const share = both ? 0.5 : 0.14;
+  // A committed long fish owns the narrow channel. Yield in open water
+  // instead of pushing the spine into a gatepost or through a lintel.
+  const share = a.passage ? 0 : b.passage ? 1 : both ? 0.5 : 0.14;
   a.p.addScaledVector(correction.set(nx, ny, nz), amount * share);
   b.p.addScaledVector(correction, -amount * (1 - share));
   contain(a);
   if (both) contain(b);
   else {
     b.p.x = clamp(b.p.x, -4.2, 4.2);
-    b.p.z = clamp(b.p.z, 0.42, front - 0.31);
+    b.p.z = clamp(b.p.z, b.back ?? 0.42, front - 0.31);
     b.p.y = clamp(b.p.y, -1.52, waterline - 0.19);
   }
 }
 
-export function resolveArowanas(fishes) {
+export function resolveArowanas(fishes, backLimit = 0.45, grotto = false) {
   if (!fishes.some((s) => s.model.name === "Arowana")) return;
   for (const a of fishes)
     if (a.model.name === "Arowana") {
-      envelope(a);
+      // During the approach the tail is still sweeping alongside the
+      // gate. Release the back stop only after the whole fish is aligned.
+      const through = a.passage && a.passage.stage !== "approach";
+      envelope(a, through ? rear + 0.9 : backLimit, grotto && !through);
       contain(a);
     }
   for (let pass = 0; pass < 3; pass++)

@@ -225,7 +225,7 @@ export function arowana(state, map) {
   group.userData.dragonTint = tint;
   if (!map) {
     texture ??= new T.TextureLoader().load(
-      import.meta.env.BASE_URL + "fish/Arowana.png",
+      (import.meta.env?.BASE_URL ?? "/") + "fish/Arowana.png",
     );
     texture.colorSpace = T.SRGBColorSpace;
     texture.anisotropy = 8;

@@ -1,13 +1,25 @@
+import { lampZ, frontLampZ } from "./dimensions.js";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-export const lampHeight = 3.12;
+export const lampHeight = 5.14;
+export const lingyinLampHeight = 7.35;
 export const halfEmitter = 4.12;
 export const halfDepth = 0.32;
 
+// The water is built before the lights and fish can be added at any time.
+// Keep a single live shader uniform per tank regardless of creation order.
+const heights = new WeakMap();
+export function lampHeightUniform(object) {
+  while (object.parent && !object.isScene) object = object.parent;
+  if (!heights.has(object)) heights.set(object, { value: lampHeight });
+  return heights.get(object);
+}
+
 export function aquariumLamp(scene) {
+  const height = lampHeightUniform(scene);
   RectAreaLightUniformsLib.init();
   const fixture = new T.Group();
   fixture.name = "双侧夹持式草缸灯";
@@ -44,6 +56,7 @@ export function aquariumLamp(scene) {
     piece(mat, tube.toNonIndexed(), ...start.lerp(end, 0.5).toArray());
   }
   const y = lampHeight;
+  const sleeveTop = 3.68;
   block(shell, 8.58, 0.135, 0.83, 0, y + 0.092, 0, 0.039);
   block(trim, 8.46, 0.032, 0.742, 0, y + 0.024, 0);
   // Extruded cooling ribs and the fine chamfer on the front and rear lips.
@@ -62,7 +75,9 @@ export function aquariumLamp(scene) {
     for (const z of [-0.253, 0.253]) {
       // Captive steel uprights, diagonal shoulders and telescoping rails.
       block(trim, 0.133, 0.069, 0.131, s * 5, 2.916, z);
-      rod(rail, [5 * s, 2.917, z], [4.85 * s, y + 0.089, z], 0.036);
+      rod(rail, [5 * s, 2.917, z], [5 * s, y - 0.13, z], 0.035);
+      rod(trim, [5 * s, 2.917, z], [5 * s, sleeveTop, z], 0.048);
+      rod(rail, [5 * s, y - 0.13, z], [4.85 * s, y + 0.089, z], 0.036);
       rod(rail, [4.855 * s, y + 0.089, z], [4.306 * s, y + 0.089, z], 0.036);
       piece(
         rail,
@@ -76,8 +91,16 @@ export function aquariumLamp(scene) {
       rod(trim, [5.152 * s, 2.748, z], [5.156 * s, 2.748, z], 0.024);
     }
   }
+  const hardware = [];
   for (const [mat, parts] of batches) {
-    fixture.add(new T.Mesh(mergeGeometries(parts), mat));
+    const geometry = mergeGeometries(parts);
+    fixture.add(new T.Mesh(geometry, mat));
+    if (mat !== pad) {
+      const { position } = geometry.attributes;
+      const baseY = new Float32Array(position.count);
+      for (let i = 0; i < position.count; i++) baseY[i] = position.getY(i);
+      hardware.push({ geometry, baseY });
+    }
     parts.forEach((p) => p.dispose());
   }
 
@@ -152,11 +175,42 @@ export function aquariumLamp(scene) {
     fixture.add(glow);
   }
   function mode(night) {
-    area.intensity = night ? 0.56 : 4.2;
+    area.intensity = night ? 0.46 : 3.82;
     area.color.set(night ? 0x518dff : 0xfff6e9);
+    forward.color.copy(area.color);
+    forward.intensity = area.intensity;
     face.uniforms.tint.value.set(night ? 0x639cff : 0xf4fcff);
     spill.uniforms.tint.value.set(night ? 0x254885 : 0xc4eaff);
   }
+  fixture.position.z = lampZ;
+  const second = fixture.clone();
+  second.position.z = frontLampZ;
+  const forward = second.children.find((o) => o.isRectAreaLight);
+  scene.add(second);
+  const emitters = [fixture, second].flatMap((lamp) =>
+    lamp.children
+      .filter(
+        (o) => o.isRectAreaLight || o.material === face || o.material === spill,
+      )
+      .map((o) => [o, o.position.y]),
+  );
+  mode.setLingyin = (enabled) => {
+    const target = enabled ? lingyinLampHeight : lampHeight;
+    if (height.value === target) return;
+    height.value = target;
+    const lift = target - lampHeight;
+    // Both fixtures share the same batches. Only the straight inner tubes
+    // span this gap, so their top rings stay joined to the rigid shoulders.
+    const cut = (sleeveTop + lampHeight) / 2;
+    for (const { geometry, baseY } of hardware) {
+      const { position } = geometry.attributes;
+      for (let i = 0; i < position.count; i++)
+        if (baseY[i] > cut) position.setY(i, baseY[i] + lift);
+      position.needsUpdate = true;
+      geometry.boundingBox = geometry.boundingSphere = null;
+    }
+    for (const [part, baseY] of emitters) part.position.y = baseY + lift;
+  };
   mode(false);
   return mode;
 }

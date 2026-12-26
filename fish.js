@@ -1,9 +1,12 @@
 import { turtle } from "./turtle.js";
 import { arowana } from "./arowana.js";
+import { crossGate } from "./arowana-route.js";
 import { cruiseArowana, resolveArowanas } from "./arowana-swim.js";
 import { breathe } from "./breathing.js";
-import { front } from "./dimensions.js";
-import { feeding } from "./feeding.js";
+import { excursion, clearance } from "./swim-route.js";
+import { front, rear } from "./dimensions.js";
+import { floor } from "./substrate.js";
+import { feeding, bitePose, lipOffset, pursuePellet } from "./feeding.js";
 import { pumpCurrent } from "./pump.js";
 import { macroLeaf, isGrazer, grazerModel } from "./grazers.js";
 import { illuminate } from "./fish-light.js";
@@ -253,6 +256,7 @@ export function school(
   wake,
   surface,
   foodRandom = rand,
+  habitat,
 ) {
   // Draw without replacement within each group. Keep swimming randomness independent.
   const bags = species.map(() => []);
@@ -307,6 +311,8 @@ export function school(
       goal: new T.Vector3(),
       next: 0,
     };
+    s.depart = habitat ? last + foodRandom() * 14 : Infinity;
+    if (species[type][0] === "Arowana") s.depart += 5;
     s.sprint = sprints[species[type][4] ?? species[type][0]];
     if (s.sprint) s.nextSprint = last + 0.65 + s.phase * 0.83;
     s.look = choose(type);
@@ -319,24 +325,41 @@ export function school(
     );
     s.model.scale.setScalar(scale * (0.94 + 0.13 * rand()));
     s.p = s.model.position;
-    if (type === 0) s.p.set(i ? 2.25 : -1.98, i ? -0.57 : 0.61, 1.41);
+    s.lip = lipOffset(s.model);
+    const deepOpen = habitat && !habitat();
+    if (type === 0)
+      s.p.set(
+        i ? 2.25 : -1.98,
+        i ? -0.57 : 0.61,
+        deepOpen ? (i ? -3.4 : 1.15) : 1.41,
+      );
     if (type === 1)
       s.p.set(
         -2.9 + (i - 2) * 1.11,
         1.03 + 0.65 * rand(),
-        0.47 + rand() * 0.64,
+        deepOpen
+          ? rear + 1.4 + foodRandom() * (front - rear - 2.1)
+          : 0.47 + rand() * 0.64,
       );
     if (type === 2)
       s.p.set(
         -2.61 + (i - 8) * 0.436,
         -0.83 + 0.34 * ((i - 8) % 4) + rand() * 0.15,
-        0.72 + rand() * 0.62,
+        deepOpen
+          ? rear + 1.2 + foodRandom() * (front - rear - 1.9)
+          : 0.72 + rand() * 0.62,
       );
     if (i < 0) {
       let best = -1;
       const pos = new T.Vector3();
       for (let n = 0; n < 28; n++) {
-        pos.set(rand() * 3.3 - 2.4, rand() * 2.37 - 1.04, 1.22 + rand() * 0.35);
+        pos.set(
+          rand() * 3.3 - 2.4,
+          rand() * 2.37 - 1.04,
+          deepOpen && record[0] !== "Arowana"
+            ? rear + 1.1 + foodRandom() * (front - rear - 1.8)
+            : 1.22 + rand() * 0.35,
+        );
         const separation = Math.min(...fishes.map((f) => f.p.distanceTo(pos)));
         if (separation > best) {
           best = separation;
@@ -344,6 +367,9 @@ export function school(
         }
       }
       s.yaw = s.p.x < 0 ? 0 : PI;
+    }
+    if (deepOpen && record[0] !== "Arowana") {
+      s.p.y = Math.max(s.p.y, floor(s.p.x, s.p.z) + 0.42);
     }
     if (record[0] === "Arowana") s.p.y = 0.52 + 1.32 * sin(s.phase);
     scene.add(s.model);
@@ -364,6 +390,11 @@ export function school(
   const tick = (t) => {
     const dt = Math.min(0.08, t - last);
     last = t;
+    const land = habitat?.() ?? false;
+    const freeDeep = Boolean(habitat && !land);
+    // Feilai's overhang sits in front of the mountain gate, by the west pane.
+    const lingyin = land === "lingyin";
+    const dragonBack = freeDeep ? rear + 0.9 : land ? 0.2 : 0.45;
     food.update(t, dt, fishes, wake?.flow ?? 0);
     if (t >= nextRise && scene.visible && !food.count()) {
       const swimmer = fishes
@@ -379,40 +410,67 @@ export function school(
     for (const s of fishes) {
       const { type, p, phase, goal, model, base } = s;
       if (model.name === "Arowana") {
-        cruiseArowana(s, t, dt, fishes, surface, food.targets.get(s)?.p);
-        breathe(model, s.motion.value.w);
+        if (!crossGate(s, t, dt, fishes, land, food.count() > 0, foodRandom)) {
+          cruiseArowana(
+            s, t, dt, fishes, surface, food.targets.get(s), dragonBack,
+          );
+        }
+        breathe(model, s.motion.value.w, bitePose(s, t));
         continue;
       }
       const angel = species[type][3] <= 0.5;
-      if (t >= s.next) {
+      const roamBack = freeDeep
+        ? rear + 0.42
+        : lingyin
+          ? Math.min(p.z + 0.45 * dt, clamp(-0.44 - 0.38 * p.x, 0.42, 1.08))
+          : 0.42;
+      const arrived = freeDeep && p.distanceTo(goal) < 1.15;
+      if (t >= s.next || arrived) {
         const side = p.x > 2.1 ? -1 : p.x < -2.1 ? 1 : Math.sign(cos(s.yaw));
-        goal.set(
-          (2.6 + rand() * 1.25) * side,
-          angel
-            ? rand() * 1.88 - 0.92
-            : type === 1
-              ? 0.56 + rand() * 1.22
-              : -1.14 + rand() * 1.73,
-          0.61 + rand() * (front - 0.98),
-        );
-        s.next = t + 2.2 + rand() * 3.8;
+        const gx = freeDeep
+          ? (1.2 + foodRandom() * 2.8) * side
+          : (2.6 + rand() * 1.25) * side;
+        let gz;
+        if (freeDeep) {
+          // Pick genuinely random depths across the entire tank, encouraging movement across zones.
+          gz = rear + 0.65 + foodRandom() * (front - rear - 0.98);
+          if (Math.abs(gz - p.z) < 2.2)
+            gz = rear + 0.65 + foodRandom() * (front - rear - 0.98);
+        } else {
+          gz = 0.61 + rand() * (front - 0.98);
+        }
+        let gy = angel
+          ? (freeDeep ? foodRandom() : rand()) * 1.88 - 0.92
+          : type === 1
+            ? (freeDeep ? 0.65 + foodRandom() * 1.62 : 0.56 + rand() * 1.22)
+            : -1.14 + (freeDeep ? foodRandom() : rand()) * 1.85;
+        if (freeDeep) gy = Math.max(gy, floor(gx, gz) + 0.48);
+        goal.set(gx, gy, gz);
+        s.next =
+          t + (freeDeep ? 7.5 + foodRandom() * 8.5 : 2.2 + rand() * 3.8);
+      }
+      const travelling = land
+        ? excursion(s, t, land, food.count() > 0, foodRandom)
+        : (s.trip = 0, false);
+      const back = (s.back = travelling ? rear + 0.32 : roamBack);
+      const target = !travelling && food.targets.get(s);
+      if (target) {
+        pursuePellet(s, target, dt, back, surface);
+        breathe(model, s.motion.value.w, bitePose(s, t));
+        continue;
       }
       let dx = clamp(goal.x - p.x, -1, 1),
-        dz = (goal.z - p.z) * 0.71,
+        dz = freeDeep
+          ? clamp((goal.z - p.z) * 0.65, -1.15, 1.15)
+          : (goal.z - p.z) * 0.71,
         dy = (goal.y - p.y) * 0.48;
-      const target = food.targets.get(s)?.p;
-      if (target) {
-        dx = target.x - p.x;
-        dz = target.z - p.z;
-        dy = atan2(target.y - p.y - 0.035, Math.hypot(dx, dz) + 0.04);
-      }
       let ahead = 0;
       const fx = cos(s.yaw), fz = -sin(s.yaw);
       let room = 1.2;
       if (s.sprint) {
         room = Math.min(room,
           (3.6 - Math.sign(fx) * p.x) / Math.max(0.01, Math.abs(fx)),
-          (fz > 0 ? front - 0.31 - p.z : p.z - 0.42) / Math.max(0.01, Math.abs(fz)),
+          (fz > 0 ? front - 0.31 - p.z : p.z - back) / Math.max(0.01, Math.abs(fz)),
           (s.pitch > 0 ? 2.35 - p.y : p.y + 1.52) / Math.max(0.01, Math.abs(sin(s.pitch))),
           Math.hypot(goal.x - p.x, goal.z - p.z));
       }
@@ -436,23 +494,32 @@ export function school(
           dy += y * w;
           dz += z * w;
           if (x * cos(s.yaw) - z * sin(s.yaw) < 0) ahead += w * 0.14;
-        } else if (!target && type === 2 && other.type === 2 && d < 2.4) {
+        } else if (type === 2 && other.type === 2 && d < 2.4) {
           dx += 0.18 * cos(other.yaw) - x * 0.052;
           dy -= y * 0.055;
           dz -= 0.16 * sin(other.yaw) + z * 0.061;
         }
       }
-      if (!target && s.riseUntil > t) {
+      if (!travelling && s.riseUntil > t) {
         const rise = T.MathUtils.smoothstep(s.riseUntil - t, 0, 1);
         dy = T.MathUtils.lerp(dy, (2.35 - p.y) * 2.65, rise);
       }
       const outward = Math.sign(p.x);
       if (Math.abs(p.x) > 3.04 && goal.x * outward > 0) {
         goal.x = -outward * 3.23;
-        goal.z = p.z > front * 0.53 ? 0.51 : front - 0.33;
+        if (!freeDeep)
+          goal.z =
+            p.z > (roamBack + front) * 0.5
+              ? roamBack + 0.15
+              : front - 0.33;
       }
       if (Math.abs(p.x) > 3.17) dx = -outward * 1.3;
-      dz += 7.1 * (clamp(p.z, angel ? 0.95 : 0.76, front - 0.66) - p.z);
+      if(travelling){
+        dx=clamp((goal.x-p.x)*2.5,-1.5,1.5)+.11*dx;
+        dy=atan2(goal.y-p.y,Math.hypot(goal.x-p.x,goal.z-p.z)*.5+.08);
+        dz=clamp((goal.z-p.z)*1.7,-1.6,1.6)+.075*dz;
+      }
+      dz += 7.1 * (clamp(p.z, travelling?back+.3:roamBack + (angel ? 0.53 : 0.34), front - 0.66) - p.z);
       const err = wrap(atan2(-dz, dx) - s.yaw);
       const cap = angel ? 1.95 : 3.36;
       s.turn +=
@@ -468,11 +535,9 @@ export function school(
         2.6,
       );
       const effort = photo ? kick : pulse ** 2;
-      const wanted = target
-        ? (base * (1.32 + effort * 0.42)) / (1 + Math.abs(err) * 0.6 + ahead)
-        : (base * (0.49 + 0.94 * effort)) / (1 + Math.abs(err) * 0.68 + ahead);
+      const wanted = (base * (0.49 + 0.94 * effort)) / (1 + Math.abs(err) * 0.68 + ahead);
       const thrust = s.sprint
-        ? sprintDrive(s, t, dt, target || s.riseUntil > t ? 0 : room, err)
+        ? sprintDrive(s, t, dt, s.riseUntil > t ? 0 : room, err)
         : 0;
       // Stop pushing before the glide ends. Brake faster if the lane closes.
       const brake = s.sprint && (room < 0.55 || Math.abs(err) > 0.6);
@@ -482,13 +547,13 @@ export function school(
       s.pitch +=
         (clamp(
           dy,
-          target ? -0.54 : -0.34,
-          target ? 0.65 : s.riseUntil > t ? 0.46 : 0.34,
+          travelling ? -0.92 : -0.34,
+          travelling ? 0.92 : s.riseUntil > t ? 0.46 : 0.34,
         ) -
           s.pitch) *
         (1 - Math.exp(-dt * 2.4));
       // Slow down before a turn at the front or back glass.
-      const margin = sin(s.yaw) > 0 ? p.z - 0.42 : front - 0.31 - p.z;
+      const margin = sin(s.yaw) > 0 ? p.z - back : front - 0.31 - p.z;
       const step =
         s.speed *
         dt *
@@ -500,11 +565,17 @@ export function school(
       p.x += step * cos(s.yaw) * cos(s.pitch);
       p.z -= step * sin(s.yaw) * cos(s.pitch);
       p.y += step * sin(s.pitch);
-      p.z = clamp(p.z, 0.42, front - 0.31);
+      p.z = clamp(p.z, back, front - 0.31);
+      const bedClear = floor(p.x,p.z) + .3;
+      // Rise out of a bottom-feeding posture without popping to cruise depth.
+      const minY = Math.min(
+        before + dt * .42,
+        Math.max(angel ? -1.12 : -1.52, freeDeep ? bedClear : -Infinity),
+      );
       p.y = clamp(
         p.y,
-        angel ? -1.12 : -1.52,
-        angel ? 1.48 : dart ? 2.35 : 2.09,
+        minY,
+        travelling ? 2.29 : Math.max(before - dt * .42, angel ? 1.48 : dart ? 2.35 : 2.09),
       );
       if (surface && scene.visible && p.y > 2.14 && dt > 0) {
         const near = T.MathUtils.smoothstep(p.y, 2.14, 2.36);
@@ -522,16 +593,12 @@ export function school(
       motion.z = -s.turn * 0.37;
       const rate = photo ? (dart ? 8 : 6) : 3.8 + base * 4.2;
       s.breath = (s.breath ?? s.phase) + dt * (rate + 2 * effort);
-      breathe(model, s.breath);
+      breathe(model, s.breath, bitePose(s, t));
       if (photo) {
         const drive = Math.min(1, kick + Math.abs(s.turn) * 0.27);
         motion.x += dt * ((dart ? 13 : 10) * drive - 4);
         motion.y = 0.035 + drive * (dart ? 0.34 : 0.26);
         motion.z = -s.turn * 0.37;
-      }
-      if (target) {
-        motion.x += dt * (angel ? 1.7 : 4);
-        motion.y *= 1.14;
       }
       if (thrust) {
         motion.x += dt * thrust * 6.5;
@@ -571,16 +638,16 @@ export function school(
           q.x -= x * w;
           p.y += y * w;
           q.y -= y * w;
-          p.z = clamp(p.z + z * w, 0.42, front - 0.31);
-          q.z = clamp(q.z - z * w, 0.42, front - 0.31);
+          p.z = clamp(p.z + z * w, a.back, front - 0.31);
+          q.z = clamp(q.z - z * w, b.back, front - 0.31);
         }
       }
-    resolveArowanas(fishes);
+    resolveArowanas(fishes, dragonBack, lingyin);
+    if (land) for (const s of fishes) clearance(s, land);
     wake?.update(scene.visible ? fishes : [], dt);
   };
   return Object.assign(tick, {
-    feed: (count) => food.feed(last, count),
-    foodCount: food.count,
+    feed: (count) => food.feed(last, count, fishes, habitat?.()),
     add,
     remove,
     snapshot() {

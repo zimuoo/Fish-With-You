@@ -1,5 +1,5 @@
 import { leafSurface } from "./foliage.js";
-import { depthScale } from "./dimensions.js";
+import { depthScale, rear } from "./dimensions.js";
 import { garden } from "./garden.js";
 import { meadow } from "./meadow.js";
 import { bottomLight } from "./substrate.js";
@@ -16,7 +16,9 @@ export function aquascape(
   const pearls = garden(scene, floor, wake, transmission, time);
   meadow(scene, floor, time, transmission, wake);
   const wood = assets.getObjectByName("Bogwood");
-  wood.position.set(0, 0, 0);
+  const woodZ = -2.1,
+    woodBaseY = 0.14;
+  wood.position.set(0, woodBaseY, woodZ);
   wood.material.bumpMap = wood.material.map;
   wood.material.bumpScale = 0.016;
   wood.material.roughness = 0.77;
@@ -56,7 +58,11 @@ export function aquascape(
   };
   wood.material.map.anisotropy = 8;
   wood.geometry.computeBoundingBox();
-  wood.userData = { decor: "wood", low: wood.geometry.boundingBox.min.y };
+  wood.userData = {
+    decor: "wood",
+    low: wood.geometry.boundingBox.min.y,
+    baseY: woodBaseY,
+  };
   moss(wood);
   wood.children.at(-1).userData.decor = "moss";
   scene.add(wood);
@@ -67,7 +73,7 @@ export function aquascape(
     "Ludwigia",
     "Cryptocoryne",
   ];
-  const n = [28, 93, 80, 36, 46];
+  const n = [46, 150, 115, 64, 82];
   const dummy = new T.Object3D();
   for (const [id, name] of species.entries()) {
     for (let v = 0; v < 3; v++) {
@@ -98,7 +104,7 @@ export function aquascape(
             "#include <color_fragment>",
             `
      #include <color_fragment>
-     float lit=.85+.42*smoothstep(-1.7,.82,location.z)+.39*smoothstep(-1.,1.62,location.y);
+     float lit=.88+.38*smoothstep(-8.0,.82,location.z)+.39*smoothstep(-1.,1.62,location.y);
      if(diffuseColor.g>diffuseColor.r){
        diffuseColor.rgb=vec3(diffuseColor.r*1.15+diffuseColor.g*.18,diffuseColor.g*1.64,diffuseColor.b*.87)*lit;
      }else diffuseColor.rgb*=1.47*lit;
@@ -112,7 +118,7 @@ export function aquascape(
         #include <opaque_fragment>
         `,
         );
-        bottomLight(s, time);
+        bottomLight(s);
         leafSurface(s, "vec2(uv.x,2.*uv.y-1.)", "transmission");
       };
       source.geometry.computeBoundingBox();
@@ -132,16 +138,19 @@ export function aquascape(
         rooted: true,
         onWood: id === 2 ? 18 : 0,
         low: wood.userData.low,
+        baseY: woodBaseY,
       };
       scene.add(plants);
       for (let j = 0; j < plants.count; j++) {
         let x = rand() * 9.33 - 4.665,
-          z = depthScale * (rand() * 0.65 - 1.64),
+          z = rear + 0.45 + rand() * 3.45,
           k = 0.78 + 0.51 * rand(),
           h = k;
         if (id === 1 || id === 3) {
-          if (id === 3)
-            x = rand() < 0.5 ? -4.53 + rand() * 2.39 : 1.4 + rand() * 1.48;
+          if (id === 3) {
+            x = rand() < 0.5 ? -4.53 + rand() * 2.45 : 1.45 + rand() * 2.95;
+            z = rear + 0.65 + rand() * 3.85;
+          }
           h = Math.min(
             2.29 - floor(x, z),
             2.82 + 0.71 * Math.sin(2 * x + 0.46) + rand() * 0.83,
@@ -149,13 +158,17 @@ export function aquascape(
           k = 1.05 + rand() * 0.82;
         }
         if (id === 0) {
-          x = rand() < 0.59 ? -2.84 + rand() * 1.56 : 2.23 + rand() * 1.49;
-          z = -0.11 + rand() * 0.49;
+          const deep = rand() < 0.48;
+          x = rand() < 0.55 ? -3.15 + rand() * 1.95 : 1.85 + rand() * 2.15;
+          z = deep ? -4.85 + rand() * 1.95 : -2.35 + rand() * 1.15;
           h = 0.81 + rand() ** 2 * (x < 0 ? 3.09 : 2.12);
           k = 0.84 + rand() * 0.69;
         }
         if (id === 2 || id === 4) {
-          z = depthScale * (-0.87 + rand() * 1.77);
+          z =
+            id === 2
+              ? -5.4 + rand() * (1.15 * depthScale + 4.4)
+              : -6.1 + rand() * (1.05 * depthScale + 5.2);
           h = k * (0.84 + 0.62 * Math.sin(2.4 * x + z) ** 2);
         }
         let y = floor(x, z) - 0.025;
@@ -173,8 +186,8 @@ export function aquascape(
               break;
           }
           x = position.getX(index);
-          y = position.getY(index) - 0.034;
-          z = position.getZ(index);
+          y = position.getY(index) + woodBaseY - 0.034;
+          z = position.getZ(index) + woodZ;
           k = h = 0.28 + rand() * 0.48;
         }
         h = Math.min(h, (2.21 - y) / source.geometry.boundingBox.max.y);

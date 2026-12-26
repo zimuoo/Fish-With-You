@@ -50,21 +50,25 @@ export function wallpaperPanel(page, wall, redraw) {
     const low = compact && !trim.disabled;
     trim.setAttribute("aria-checked", String(low));
     // Scale from the original planting transforms, leaving roots and visibility intact.
-    for (const plant of wall.parent.children) {
-      const { base, decor } = plant.userData;
-      if (!base || ["carpet", "red", "moss"].includes(decor)) continue;
+    wall.parent.traverse((plant) => {
+      const { base, decor } = plant.userData ?? {};
+      if (!base || ["carpet", "understory", "red", "moss"].includes(decor))
+        return;
       if (!plant.geometry.boundingBox) plant.geometry.computeBoundingBox();
       for (let j = 0; j < base.length; j += 16) {
         const height = base[j + 5] * plant.geometry.boundingBox.max.y;
-        if (height < 1.85) continue;
+        if (height < 1.45) continue;
+        const z = base[j + 14];
+        const depthFactor = T.MathUtils.smoothstep(-z, 1.5, 7.5);
         const edge = Math.pow(Math.abs(base[j + 12]) / 5, 4);
-        const scale = low ? Math.min(1, 0.42 + 0.36 * edge + 0.5 / height) : 1;
+        const targetHeight = 0.72 + 0.78 * edge + 0.36 * (1 - depthFactor);
+        const scale = low ? Math.min(1, targetHeight / height) : 1;
         for (const row of [1, 5, 9])
           plant.instanceMatrix.array[j + row] = base[j + row] * scale;
       }
       plant.instanceMatrix.needsUpdate = true;
       plant.boundingSphere = null;
-    }
+    });
     buttons.forEach((button, i) =>
       button.setAttribute("aria-pressed", String(choices[i][0] === current)),
     );
@@ -107,10 +111,10 @@ export function wallpaperPanel(page, wall, redraw) {
     redraw();
   }
   mark();
-  try {
-    choose(localStorage.getItem(key));
-  } catch {}
   const tint = (night) => print.color.set(night ? 0x547593 : 0xd1e1e0);
+  try {
+    tint.ready = choose(localStorage.getItem(key));
+  } catch {}
   tint(false);
   return tint;
 }

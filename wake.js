@@ -1,4 +1,4 @@
-import { depth, front } from "./dimensions.js";
+import { tankDepth as depth, tankCenter } from "./dimensions.js";
 import { pumpCurrent } from "./pump.js";
 import * as T from "three";
 
@@ -7,7 +7,7 @@ import * as T from "three";
 const density = 3,
   nx = 30,
   ny = 18,
-  nz = depth * density;
+  nz = Math.ceil(depth * density);
 export function createWake() {
   const data = new Uint8Array(nx * ny * nz * 4).fill(128);
   const field = new T.Data3DTexture(data, nx, ny, nz);
@@ -40,7 +40,8 @@ export function createWake() {
     // Deposit a pulse behind the tail, with a transverse component on each beat.
     const cx = (p.x - 0.32 * size * x) * density + (nx - 1) / 2;
     const cy = (p.y - 0.32 * size * y) * density + (ny - 1) / 2;
-    const cz = (p.z - 0.32 * size * z) * density + (nz - 1) / 2;
+    const cz =
+      ((p.z - tankCenter - 0.32 * size * z) * nz) / depth + (nz - 1) / 2;
     const sway = 0.27 * Math.sin(motion.value.x) + 0.14 * turn;
     const ix = Math.max(0, Math.ceil(cx - radius)),
       iy = Math.max(0, Math.ceil(cy - radius)),
@@ -71,7 +72,7 @@ export function createWake() {
         pumpCurrent(
           (i + 0.5) / density - 5,
           (j + 0.5) / density - 3,
-          (k + 0.5) / density - front,
+          ((k + 0.5) * depth) / nz - depth / 2 + tankCenter,
           water,
         );
         water.toArray(circulation, at);
@@ -125,18 +126,37 @@ export function createWake() {
     }
     field.needsUpdate = true;
   }
-  function bend(shader, weight) {
+  function bend(shader, weight, tree = false) {
     shader.uniforms.wake = { value: field };
     shader.vertexShader =
-      "uniform highp sampler3D wake;\n" +
+      `
+      uniform highp sampler3D wake;
+      // Invert each TRS separately. A scaled parent followed by a rotated
+      // branch need not have orthogonal world axes.
+      vec3 stemOffset(mat3 axes, vec3 offset) {
+        return (transpose(axes)*offset) /
+          vec3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2]));
+      }
+      ` +
       shader.vertexShader.replace(
         "#include <project_vertex>",
         `
-   vec3 current=(texture(wake,bedPoint/vec3(10.,6.,${depth.toFixed(1)})+.5).xyz*255.-128.)/125.;
-   // Convert world offsets back through the rotated, nonuniform stem axes.
-   mat3 axes=mat3(instanceMatrix);
-   vec3 shifted=transpose(axes)*current;
-   shifted/=vec3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2]));
+   ${
+     tree
+       ? `
+     vec4 branchPoint=vec4(transformed,1.);
+     #ifdef USE_INSTANCING
+       branchPoint=instanceMatrix*branchPoint;
+     #endif
+     vec3 bedPoint=(modelMatrix*branchPoint).xyz;
+   `
+       : ""
+   }
+   vec3 current=(texture(wake,(bedPoint-vec3(0.,0.,${tankCenter}))/vec3(10.,6.,${depth.toFixed(1)})+.5).xyz*255.-128.)/125.;
+   vec3 shifted=${tree ? "stemOffset(mat3(modelMatrix),current)" : "current"};
+   #ifdef USE_INSTANCING
+     shifted=stemOffset(mat3(instanceMatrix),shifted);
+   #endif
    transformed+=shifted*(${weight});
    #include <project_vertex>
   `,
@@ -146,7 +166,11 @@ export function createWake() {
   function sample(p, out) {
     const x = T.MathUtils.clamp(p.x * density + (nx - 1) / 2, 0, nx - 1.001);
     const y = T.MathUtils.clamp(p.y * density + (ny - 1) / 2, 0, ny - 1.001);
-    const z = T.MathUtils.clamp(p.z * density + (nz - 1) / 2, 0, nz - 1.001);
+    const z = T.MathUtils.clamp(
+      ((p.z - tankCenter) * nz) / depth + (nz - 1) / 2,
+      0,
+      nz - 1.001,
+    );
     const i = Math.floor(x),
       j = Math.floor(y),
       k = Math.floor(z);
@@ -169,7 +193,6 @@ export function createWake() {
   return {
     update,
     bend,
-    field,
     sample,
     circulate,
     get flow() {
